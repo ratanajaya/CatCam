@@ -1,6 +1,6 @@
 # Streaming and Google Cloud costs
 
-**Google Cloud hosts the services.** The proposed design uses Firebase for Station availability and commands, Cloud Run for short authorization requests, and [coturn](https://github.com/coturn/coturn) on Compute Engine for encrypted WebRTC relay when the two phones cannot connect directly. Test both paths on Wi-Fi and mobile data. No cloud recording is required.
+**Google Cloud hosts the services.** The proposed design uses Firebase for Station availability and commands, Cloud Run for short authorization requests, and [coturn](https://github.com/coturn/coturn) on Compute Engine for encrypted WebRTC relay when the two phones cannot connect directly. Verify direct and forced relay paths between the Realme and Windows PC over Wi-Fi. Carrier behavior remains unverified unless separately tested. No cloud recording is required.
 
 **Decision.** Use Google Cloud for hosted infrastructure and require internet access to establish each session. Favor quality and reliability without a fixed monthly ceiling. Direct WebRTC with a Google-hosted relay remains a proposal to test. Neither phone needs to publish video while idle.
 
@@ -23,7 +23,7 @@ Calculate decimal GB as bitrate in Mbps × seconds ÷ 8,000. Convert GB to GiB b
 
 Prefer [direct WebRTC](https://webrtc.org/getting-started/peer-connections) and authenticate the session through Station Pairing. Direct video uses no Google Cloud relay bandwidth. Use temporary relay credentials and test renewal during long sessions. Show the active route, track relay bytes and test switching networks without ending Local Recording.
 
-Track the proportion of relayed sessions and bytes separately. Measure first-frame time, round-trip latency, frame loss, reconnect time and data usage on home Wi-Fi and mobile data. Compare direct and forced relay paths. Review billing alerts and check the regional price sheet before provisioning.
+Track the proportion of relayed sessions and bytes separately. Measure first-frame time, round-trip latency, frame loss, reconnect time and data usage on home Wi-Fi. Record mobile data separately only if available. Compare direct and forced relay paths. Review billing alerts and check the regional price sheet before provisioning.
 
 ## Keeping the Station reachable
 

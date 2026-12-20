@@ -2,6 +2,12 @@
 
 The five milestones are ordered by dependency. **Each checkbox is a separate stopping point.** A short session can finish just one. Read [HANDOFF.md](HANDOFF.md) first, then the relevant section below. Product behavior is in [REQUIREMENTS.md](REQUIREMENTS.md).
 
+## Available hardware
+
+Only the Realme C53 is required. M1.1 runs on the Windows PC alone. From M1.2, run each app separately on the Realme. From M1.5, use a headless PC peer for the opposite end of calls. Complete Controller device checks before kiosk provisioning. See [testing with one phone](TESTING.md#testing-with-one-phone).
+
+No milestone requires a second handset, an emulator, mobile data or a timed endurance run. Keep the production target of a Galaxy A26 running Android 16. Record its coverage as unverified, never as a pass inferred from the PC or Realme.
+
 ## Rules for every checkpoint
 
 1. Inspect Git status and the current implementation. Preserve unrelated work. Choose the first unchecked item whose prerequisites are verified. If it is too large, split it into smaller testable steps here before changing code.
@@ -19,13 +25,13 @@ The five milestones are ordered by dependency. **Each checkbox is a separate sto
 **Start here.** No cloud project, factory reset or production pairing is required. Consult [setup and testing](TESTING.md). Use debug-only probes with observable results. Build only the modules needed now.
 
 - [ ] **M1.1 — Reproducible builds.** Add the Gradle Wrapper, pinned build configuration, ignore rules and two independent minimal Kotlin apps. Each displays its own name and runtime information. Verify JDK 21, build both APKs, run lint and baseline tests. Document the exact commands.
-- [ ] **M1.2 — Physical deployment.** Install and launch Cat Cam Station on the Realme C53 and Cat Cam Controller on the Galaxy A26. Verify package identity, ABI and OS. Prove the selected prebuilt WebRTC library loads on both devices. Record results without serials.
+- [ ] **M1.2 — Physical deployment.** Install the two distinct packages on the Realme C53. Launch each separately, verify package identity, ABI, OS and native WebRTC library loading. Stop the Controller before testing the Station. Record results without serials.
 - [ ] **M1.3 — Camera inventory.** Add a debug capability report and working preview. Enumerate both lenses, supported outputs, controls and codecs. Test switching, permission denial and release after closing preview. Save a sanitized device profile.
 - [ ] **M1.4 — Local media baseline.** Capture a short hardware-encoded H.264 and AAC clip in private storage. Start at front 720p and test rear 1080p if available. Verify playback, audio sync, clean stop and a second recording. Report actual codec and frame rate.
-- [ ] **M1.5 — Live media baseline.** Establish a test-only two-phone WebRTC session with explicit setup. Verify picture and sound, latency, teardown, reconnect and release of camera and microphone. Keep test connection code out of release builds.
-- [ ] **M1.6 — Simultaneous capture.** Start and stop Local Recording while Live View runs. Verify both outputs, file integrity and sustained frame rate. Test both lenses and document any fallback profile.
+- [ ] **M1.5 — Live media baseline.** Connect the Realme Station to a headless WebRTC receiver on the Windows PC with explicit debug-only signaling. Verify decoded video, received audio, startup delay, teardown, reconnect and release of capture resources. Keep test signaling out of release builds.
+- [ ] **M1.6 — Simultaneous capture.** Start and stop Local Recording while the PC receives Live View from the Realme. Confirm frames keep arriving, play the local file, check audio sync and record actual frame rate. Test both lenses and document any fallback profile.
 
-**Exit M1.** Both apps build and run on the intended phones. A reproducible report identifies a stable simultaneous profile, limitations and the media approach worth continuing. Retain useful diagnostics only in debug sources. No paid infrastructure is needed for this result.
+**Exit M1.** Both apps build and launch separately on the Realme. A short report identifies a working simultaneous profile, limitations and the media approach worth continuing. Keep useful diagnostics in debug sources. No paid infrastructure is needed.
 
 ## M2. Make the media engine independent of the call
 
@@ -35,9 +41,9 @@ The five milestones are ordered by dependency. **Each checkbox is a separate sto
 - [ ] **M2.2 — Independent recording.** Implement recording IDs, clip finalization and manual stop. Disconnect and recreate the entire peer session while recording. Play back the result to prove local audio and video survived.
 - [ ] **M2.3 — Timers and safety.** Implement the agreed durations, custom deadline and storage and thermal stops. Test expiry without a connected Controller, simulated warnings, failed writes and duplicate commands. Preserve completed files.
 - [ ] **M2.4 — Lens switching.** Finalize the old clip and open the next under the same timer. Test both directions and failure to open the new lens. Report the true recording state and verify both files.
-- [ ] **M2.5 — Video Intercom media.** Add remote playback and mix the caller's voice once into the Station recording. Test remote mute, call teardown and reconnection, and verify the recording continues after the call. Exclude Controller video from the file.
+- [ ] **M2.5 — Video Intercom media.** Send a known audio and video sample from the PC. Add remote playback and mix the caller's voice once into the Station recording. Test remote mute, call teardown and reconnection, and verify the recording continues after the call. Exclude Controller video from the file.
 
-**Exit M2.** The test harness proves the complete media lifecycle without production networking. Confirm the library choice or revise it using the evidence. Remove duplicate experimental capture paths.
+**Exit M2.** The Realme Station and PC peer demonstrate the Station media lifecycle without production networking. Confirm the library choice or revise it using the evidence. Remove duplicate experimental capture paths.
 
 ## M3. Secure internet connectivity through Google Cloud
 
@@ -45,16 +51,16 @@ The five milestones are ordered by dependency. **Each checkbox is a separate sto
 
 - [ ] **M3.1 — Session contract.** Define versioned request, acknowledgment, expiry, error and state messages. Test duplicates, out-of-order delivery, clock handling and reconnect reconciliation in Kotlin and TypeScript using shared examples.
 - [ ] **M3.2 — Authorization backend.** Build the Cloud Run service and Firebase rules for scoped device identities. Prove allowed and denied access with test identities. Document local checks and configuration without secrets.
-- [ ] **M3.3 — Station Pairing.** Implement signed-in Controller enrollment, one-use QR challenge, Station confirmation and revocation. Test expired challenges, a second unauthorized device and a lost Controller recovery path.
+- [ ] **M3.3 — Station Pairing.** Implement signed-in Controller enrollment, one-use QR challenge, Station confirmation and revocation. Use independent PC test identities to test expired challenges, denial and revocation. Test the Controller scanner separately on the Realme with a sample QR code.
 - [ ] **M3.4 — Reachability and commands.** Add online state, last contact, request expiry and acknowledgments. Verify no idle media, no delayed automatic call after an outage and no new session without internet, even on the same Wi-Fi.
-- [ ] **M3.5 — Direct WebRTC.** Replace test signaling in the normal app path with authorized Google Cloud signaling. Verify encrypted Live View on both home Wi-Fi and mobile data and confirm reconnect restores actual recording state.
-- [ ] **M3.6 — Relay fallback.** Configure coturn on Compute Engine with temporary credentials. Force relay, test network changes and credential renewal, and measure latency and traffic. Record deployment, cost monitoring and teardown procedures.
+- [ ] **M3.5 — Direct WebRTC.** Use authorized Google Cloud signaling between the Realme and PC peer over Wi-Fi. Verify encrypted Live View, a direct route and correct recording state after reconnect. Exercise the actual Controller app separately against the PC acting as a Station.
+- [ ] **M3.6 — Relay fallback.** Configure coturn on Compute Engine with temporary credentials. Force relay between the Realme and PC, test connection loss and credential renewal, and measure latency and traffic. Record deployment, cost monitoring and teardown procedures.
 
-**Exit M3.** Paired devices connect directly and through a forced relay. Revoked devices cannot connect. Release builds contain no test shortcut. Document the deployed configuration and how to remove billable resources without exposing credentials.
+**Exit M3.** The Realme and authorized PC peer connect directly and through a forced relay. Revoked identities cannot connect. Release builds contain no test shortcut. Document the deployed configuration and how to remove billable resources without exposing credentials.
 
 ## M4. Complete the two apps
 
-**Requires M3.** Each step adds a complete interaction to the functioning apps. Keep unavailable actions hidden or clearly explained.
+**Requires M3.** Each step adds a complete interaction to the functioning apps. Keep unavailable actions hidden or clearly explained. Use the Realme as Station with scripted PC commands, then run Cat Cam Controller on the Realme against a PC Station fixture to verify the Android UI. Cover only the interactions relevant to each checkpoint.
 
 - [ ] **M4.1 — Live View.** Add quality, audio and camera controls with status and retry behavior. Verify supported settings, rejected changes and continued local file quality.
 - [ ] **M4.2 — Recording controls.** Expose start, stop, timer, lens switching, space and safety feedback. Verify one user action creates one recording and reconnect displays the correct deadline and clips.
@@ -64,14 +70,14 @@ The five milestones are ordered by dependency. **Each checkbox is a separate sto
 - [ ] **M4.6 — Remote Management.** Add supported camera, torch, microphone, speaker, display and recording settings. Verify capability checks by lens and denied permissions.
 - [ ] **M4.7 — Health and diagnostics.** Show last contact, battery, thermal state, storage and connectivity. Test sanitized logs, recoverable service failures, remote restart where permitted and truthful offline status.
 
-**Exit M4.** Run the owner journey from pairing through a recorded call, a camera switch, network loss, reconnect, download and deletion. Verify release packaging and retire temporary user interfaces.
+**Exit M4.** Cover pairing, a recorded call, camera switching, network loss, reconnect, download and deletion across the two separate role tests. Verify release packaging, retire temporary user interfaces and save Controller results before locking down the Realme. Remove test grants and the Controller app from the Station before enrollment.
 
 ## M5. Deploy and prove unattended operation
 
 **Requires M4.** Back up wanted data before enrollment. Reserve any necessary reset for the confirmed Realme C53. Never provision the everyday Controller as Device Owner.
 
-- [ ] **M5.1 — Dedicated Station.** Test eligible ADB enrollment before reset-based provisioning. Configure Device Owner, a dedicated Home activity, kiosk mode and administrator exit. Verify authorized recovery and release signing before locking down access.
-- [ ] **M5.2 — Idle and restart recovery.** Compare screen-off and dimmed operation. Test process death, network loss, force-stop and device restart separately. Verify paired Live View after reboot without touching the Station. Document any unavoidable Android restriction.
-- [ ] **M5.3 — Release and recovery guide.** Verify signed upgrades, preserved pairing and recordings, device replacement, key backup, rollback and service shutdown. Disable development access and remove diagnostic exports. Run the final regression checks.
+- [ ] **M5.1 — Dedicated Station.** Test eligible ADB enrollment before reset-based provisioning. Configure Device Owner, a dedicated Home activity, kiosk mode and administrator exit. Pair the PC through the normal flow after any reset. Verify authorized recovery and release signing before locking down access.
+- [ ] **M5.2 — Idle and restart recovery.** Compare screen-off and dimmed operation. Test process death, network loss, force-stop and device restart separately. Use the paired PC to request Live View after reboot without touching the Station. Document any unavoidable Android restriction.
+- [ ] **M5.3 — Release and recovery guide.** Verify signed upgrades, preserved pairing and recordings, replacement of a Controller identity using a fresh PC test identity, key backup, rollback and service shutdown. Disable development access and remove diagnostic exports. Run the final regression checks.
 
-**Exit M5.** A release build works unattended on the actual mount and a fresh session can follow the operating guide. Report unresolved hardware limits explicitly. Keep every release artifact, private log and credential outside source control.
+**Exit M5.** The mounted Realme runs the Station release unattended and serves a fresh Live View request from the paired PC after reboot. Revoke temporary PC access after testing. Leave the operating guide ready for the owner to pair the intended Controller. Report unverified target hardware separately. Keep release artifacts, private logs and credentials outside source control.

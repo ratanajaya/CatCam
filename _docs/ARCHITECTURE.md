@@ -33,7 +33,7 @@ flowchart LR
 
 **Proposed Station Pairing.** During local setup, the Station displays a short-lived, single-use QR challenge. The owner signs in through Firebase Authentication on the Controller, scans the challenge and confirms the device on the Station. Cloud Run records a revocable grant for that Station and Controller. Use [Android Keystore](https://developer.android.com/privacy-and-security/keystore) for device keys. Require proof of the paired device for new sessions. Recover from a lost Controller through administrator access at the Station and revoke its grant.
 
-**Authorization.** Use separate device identities, [Firebase Realtime Database rules](https://firebase.google.com/docs/database/security) scoped to each pairing and server-side authorization for privileged operations. Deny unknown, expired, replayed and revoked requests. Bind WebRTC session negotiation to the authenticated devices. Test a second unpaired device and a revoked device. Keep credentials, raw media and private signaling details out of logs.
+**Authorization.** Use separate device identities, [Firebase Realtime Database rules](https://firebase.google.com/docs/database/security) scoped to each pairing and server-side authorization for privileged operations. Deny unknown, expired, replayed and revoked requests. Bind WebRTC session negotiation to the authenticated devices. Test unpaired and revoked PC test identities. Keep credentials, raw media and private signaling details out of logs.
 
 **Proposed lost-device recovery.** Let an administrator revoke a Controller at the Station. Close its active sessions, deny future grants and require a fresh pairing for a replacement. Protect administrative actions separately from automatic call acceptance.
 
@@ -80,11 +80,15 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 ## Controller features
 
-**Live View and Local Recording.** Add quality and audio controls, recording timers, camera switching, remaining space and a clip browser. Transfer previews and downloads over an authenticated WebRTC data channel in resumable chunks. Give live media priority. Check interruption, resumption, length, file integrity and explicit deletion. Evaluate user-initiated transfers against [Android 16 job limits](https://developer.android.com/about/versions/16/behavior-changes-all) on the Galaxy A26.
+**Live View and Local Recording.** Add quality and audio controls, recording timers, camera switching, remaining space and a clip browser. Transfer previews and downloads over an authenticated WebRTC data channel in resumable chunks. Give live media priority. Check interruption, resumption, length, file integrity and explicit deletion. Design for [Android 16 job limits](https://developer.android.com/about/versions/16/behavior-changes-all). Verify transfer behavior on the Realme in a separate Controller run. Galaxy A26 results remain unknown until tested there.
 
 **Video Intercom.** Add the Controller camera and microphone to an authorized session. Display the caller automatically on the Station, use the speaker and restore the previous monitoring state when the call ends. Check incoming calls during Local Recording and try voice-only and push-to-talk where practical. Revoke camera and microphone permissions during tests and report actionable errors.
 
 **Remote Management.** Offer supported camera settings, torch, audio volume, display brightness and idle behavior. Report battery, thermal state, free space, connectivity, last contact and diagnostic events. Provide authorized service recovery where Android permits. Explain disabled controls on the device. Do not promise remote recovery when the Station cannot receive commands.
+
+## Development with one phone
+
+The production design still has two Android apps. During development, [the Windows test peer](TESTING.md#testing-with-one-phone) supplies the other end of a session. Keep it outside the APKs. Use one small test tool with scripted actions and no user-facing controls. Reuse the session contracts. The PC needs no access to the owner's camera, microphone or desktop input.
 
 ## Proposed monorepo
 
@@ -99,6 +103,7 @@ Use one repository and add modules only as the corresponding feature arrives. Ke
 | `backend` | Node.js and TypeScript service on Cloud Run |
 | `infra` | Firebase rules, Google Cloud configuration and relay deployment |
 | `contracts` | Versioned commands, responses and test examples |
+| `tools/webrtc-peer` | Development-only PC peer, introduced at M1.5 and excluded from both APKs |
 | `_docs` | Setup, test results, device profiles and recovery instructions |
 
 Keep the Gradle Wrapper and build configuration with the Android project. Keep privileged configuration out of both APKs. Share data contracts and session behavior across the apps while retaining camera ownership in Cat Cam Station.

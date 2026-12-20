@@ -4,9 +4,11 @@
 
 **Next checkpoint** — [M1.1 in development milestones](MILESTONES.md). Start with a reproducible Windows ARM64 build for the two minimal Android apps. Read [the setup notes](TESTING.md) first. No phone, billing setup or factory reset is needed for M1.1.
 
-**Known constraints** — Use Microsoft ARM64 JDK 21, the installed Android SDK and command-line Gradle. Keep the Oracle JDK installation unchanged. Use real phones over ADB for later device checks. The owner has verified individual tools only.
+**Known constraints** — Use Microsoft ARM64 JDK 21, the installed Android SDK and command-line Gradle. Keep the Oracle JDK installation unchanged. Use only the Realme C53 over ADB from M1.2 onward. Test the apps in separate runs before kiosk enrollment. Use the Windows PC as the other peer from M1.5. No second phone or Android emulator is required. The owner has verified individual tools only.
 
 **Evidence** — No build or hardware results yet. Check `git status --short --branch` and actual files before starting. Do not infer completion from a planned command or dependency table.
+
+**Coverage limits** — Label PC peer, Realme Station and Realme Controller results separately. Galaxy A26, Android 16, carrier data and a call between two Android phones remain unverified unless separately observed. These checks are optional throughout M1–M5.
 
 ## Prompt for the next development session
 
