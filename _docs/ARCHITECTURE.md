@@ -1,0 +1,104 @@
+# Cat Cam architecture
+
+This is the proposed technical design for the [agreed behavior](REQUIREMENTS.md). Validate simultaneous streaming, recording and audio continuity before committing to an SDK. Use two independently installable native Kotlin apps with Jetpack Compose.
+
+## Connection and ownership
+
+```mermaid
+flowchart LR
+    C[Cat Cam Controller]
+    S[Cat Cam Station]
+    F[(Station internal storage)]
+    subgraph G[Google Cloud]
+        A[Firebase Authentication]
+        B[Cloud Run authorization]
+        D[Firebase Realtime Database]
+        T[Compute Engine TURN relay]
+    end
+    C -->|Sign in| A
+    C <-->|Pair and request sessions| B
+    S <-->|Device identity| B
+    B -->|Authorized grants| D
+    C <-->|Status and signaling| D
+    S <-->|Status and signaling| D
+    C <-->|Encrypted WebRTC| S
+    C <-.->|Fallback| T
+    T <-.->|Fallback| S
+    S -->|Local Recording| F
+```
+
+**Proposed connection path.** Try direct, encrypted WebRTC first. When networks block it, use an encrypted TURN relay on Google Compute Engine. Test both paths and measure latency, relay usage and reconnection during long sessions. Internet access is required for setup and reconnection even on home Wi-Fi. Control messages are small. Keep media and file bytes out of the database. See [bandwidth and alternatives](STREAMING.md).
+
+## Station Pairing and access
+
+**Proposed Station Pairing.** During local setup, the Station displays a short-lived, single-use QR challenge. The owner signs in through Firebase Authentication on the Controller, scans the challenge and confirms the device on the Station. Cloud Run records a revocable grant for that Station and Controller. Use [Android Keystore](https://developer.android.com/privacy-and-security/keystore) for device keys. Require proof of the paired device for new sessions. Recover from a lost Controller through administrator access at the Station and revoke its grant.
+
+**Authorization.** Use separate device identities, [Firebase Realtime Database rules](https://firebase.google.com/docs/database/security) scoped to each pairing and server-side authorization for privileged operations. Deny unknown, expired, replayed and revoked requests. Bind WebRTC session negotiation to the authenticated devices. Test a second unpaired device and a revoked device. Keep credentials, raw media and private signaling details out of logs.
+
+**Proposed lost-device recovery.** Let an administrator revoke a Controller at the Station. Close its active sessions, deny future grants and require a fresh pairing for a replacement. Protect administrative actions separately from automatic call acceptance.
+
+## From idle to a recorded call
+
+1. The Controller uses Firebase Authentication. A small TypeScript service on Cloud Run checks Station Pairing and issues temporary relay credentials. Use Firebase Realtime Database for online status and session setup. Restrict each device to its paired Stations.
+2. The Station checks the request, opens the selected camera and microphone, and sends encrypted audio and video over WebRTC. Use a unique request ID and an expiry time so a [queued Firebase write](https://firebase.google.com/docs/database/android/offline-capabilities) cannot start a stale call after an outage.
+3. When the user taps Record, the Station starts a local file and acknowledges its recording ID and optional stop time. The Controller shows recording as active only after confirmation. If the connection drops, the Station retains the recording state and timer. On reconnection, the Controller fetches current state before issuing another command.
+4. The Station owns capture independently of the WebRTC session. Test one camera session feeding live video and a local hardware encoder. Mix the microphone after echo processing with incoming call audio for the file only. Disconnecting the peer must leave the recording and its microphone running.
+
+5. Video Intercom adds the caller's video and speaker playback. On call end, remove those sources. Keep Live View if still requested. Keep any active Local Recording until its own stop condition.
+6. Close unused capture and network resources. Restore the Station's idle display and maintain lightweight presence. Show last contact separately from confirmed camera readiness.
+
+### Command behavior
+
+| Request or event | Station responsibility | Controller behavior |
+| --- | --- | --- |
+| Start Local Recording | Validate authorization and free space. Start once per request ID. Return recording ID and deadline. | Show pending until acknowledged. Query current state on timeout. |
+| Switch camera while recording | Finalize the first file, switch lens, open the next file under the same recording ID and deadline. | Show active lens, clip and actual recording state, including any failure. |
+| Duplicate, delayed or revoked request | Return the previous result for a valid duplicate or reject an invalid request. | Never issue a second recording to resolve an uncertain result. |
+| Stop or safety limit | Finalize the current file and retain the stop reason. | Refresh status and clip list, including on reconnect. |
+| Disconnect | Keep active local capture independent of the peer, timer and safety checks running. | Restore the authoritative Station state before new commands. |
+
+Use scoped IDs for the Station, Controller, session, request, recording and clip. Apply expiry and authorization before any side effect. Commands such as delete must name an exact clip. Keep voice, video and secrets out of diagnostic logs.
+
+## Shared capture
+
+**Station owns the media.** Use a single capture coordinator for the selected lens and microphone. A live session, a recorder and Video Intercom each request the sources they need. Release each source only after its last user finishes. Keep display and network lifetimes separate.
+
+| Input | Live path | Local Recording path |
+| --- | --- | --- |
+| Station camera | WebRTC video track with adaptive quality | Hardware H.264 encoder and MP4 file |
+| Station microphone | Echo processing and WebRTC audio | Same microphone samples with echo control |
+| Controller microphone | Station speaker | Mix one copy into the recorded room audio |
+| Controller camera | Full screen on Station | Excluded |
+
+**Video.** Prefer Kotlin and Compose for both apps. Evaluate CameraX for straightforward controls, then test Camera2 directly for the [concurrent output combinations](https://developer.android.com/media/camera/camera2/multiple-camera-streams-simultaneously) needed by WebRTC and a separate MediaCodec recording surface. Use [MediaMuxer](https://developer.android.com/reference/android/media/MediaMuxer) to write H.264 and AAC to MP4. A codec count is only an [upper bound](https://developer.android.com/reference/android/media/MediaCodecInfo.CodecCapabilities). Test two encoders plus incoming video decode together.
+
+**Audio.** Evaluate a pinned [prebuilt WebRTC Android library](https://github.com/GetStream/webrtc-android) for access to the processed microphone and decoded remote audio. It runs on the phones. Verify the callbacks in the actual build. Align both streams to one clock, mix once for the file and feed only the Station microphone back to the caller. Check for pet sounds lost to noise suppression. If the microphone stops with the peer connection, test a Station-owned audio input before committing to the library.
+
+**Recording state.** The Station owns the recording ID, deadline and clip list. Finalize a clip before switching cameras. Confirm the new clip opened before reporting success. If a switch fails, preserve the saved clip and report actual status. Use a free-space reserve for finalization and simulate a full disk. Never silently delete existing recordings.
+
+**Video quality fallback.** Adapt the live stream to the connection independently of the file. If the device cannot sustain two encoder instances, test a shared encoded profile and document the loss of independent quality control before adopting it.
+
+## Controller features
+
+**Live View and Local Recording.** Add quality and audio controls, recording timers, camera switching, remaining space and a clip browser. Transfer previews and downloads over an authenticated WebRTC data channel in resumable chunks. Give live media priority. Check interruption, resumption, length, file integrity and explicit deletion. Evaluate user-initiated transfers against [Android 16 job limits](https://developer.android.com/about/versions/16/behavior-changes-all) on the Galaxy A26.
+
+**Video Intercom.** Add the Controller camera and microphone to an authorized session. Display the caller automatically on the Station, use the speaker and restore the previous monitoring state when the call ends. Check incoming calls during Local Recording and try voice-only and push-to-talk where practical. Revoke camera and microphone permissions during tests and report actionable errors.
+
+**Remote Management.** Offer supported camera settings, torch, audio volume, display brightness and idle behavior. Report battery, thermal state, free space, connectivity, last contact and diagnostic events. Provide authorized service recovery where Android permits. Explain disabled controls on the device. Do not promise remote recovery when the Station cannot receive commands.
+
+## Proposed monorepo
+
+Use one repository and add modules only as the corresponding feature arrives. Keep the names Cat Cam Station and Cat Cam Controller in app labels, documentation and user-facing messages.
+
+| Path | Responsibility |
+| --- | --- |
+| `android/station` | Cat Cam Station app, kiosk, capture and recovery |
+| `android/controller` | Cat Cam Controller app, viewing and remote controls |
+| `android/shared` | Shared Kotlin models, pairing, WebRTC and session state |
+| `android/station-media` | Camera, microphone, encoding and clip storage |
+| `backend` | Node.js and TypeScript service on Cloud Run |
+| `infra` | Firebase rules, Google Cloud configuration and relay deployment |
+| `contracts` | Versioned commands, responses and test examples |
+| `_docs` | Setup, test results, device profiles and recovery instructions |
+
+Keep the Gradle Wrapper and build configuration with the Android project. Keep privileged configuration out of both APKs. Share data contracts and session behavior across the apps while retaining camera ownership in Cat Cam Station.
