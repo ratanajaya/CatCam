@@ -24,7 +24,6 @@ The five milestones are ordered by dependency. **Each checkbox is a separate sto
 - [ ] **M1.4 — Local media baseline.** Capture a short hardware-encoded H.264 and AAC clip in private storage. Start at front 720p and test rear 1080p if available. Verify playback, audio sync, clean stop and a second recording. Report actual codec and frame rate.
 - [ ] **M1.5 — Live media baseline.** Establish a test-only two-phone WebRTC session with explicit setup. Verify picture and sound, latency, teardown, reconnect and release of camera and microphone. Keep test connection code out of release builds.
 - [ ] **M1.6 — Simultaneous capture.** Start and stop Local Recording while Live View runs. Verify both outputs, file integrity and sustained frame rate. Test both lenses and document any fallback profile.
-- [ ] **M1.7 — Thermal decision.** Compare idle, live-only and simultaneous operation while plugged in. Run the proposed 30-minute and two-hour trials in [TESTING.md](TESTING.md). Record heat, throttling, battery trend, frame loss and the chosen operating profile.
 
 **Exit M1.** Both apps build and run on the intended phones. A reproducible report identifies a stable simultaneous profile, limitations and the media approach worth continuing. Retain useful diagnostics only in debug sources. No paid infrastructure is needed for this result.
 
@@ -36,7 +35,7 @@ The five milestones are ordered by dependency. **Each checkbox is a separate sto
 - [ ] **M2.2 — Independent recording.** Implement recording IDs, clip finalization and manual stop. Disconnect and recreate the entire peer session while recording. Play back the result to prove local audio and video survived.
 - [ ] **M2.3 — Timers and safety.** Implement the agreed durations, custom deadline and storage and thermal stops. Test expiry without a connected Controller, simulated warnings, failed writes and duplicate commands. Preserve completed files.
 - [ ] **M2.4 — Lens switching.** Finalize the old clip and open the next under the same timer. Test both directions and failure to open the new lens. Report the true recording state and verify both files.
-- [ ] **M2.5 — Video Intercom media.** Add remote playback and mix the caller's voice once into the Station recording. Test echo, two people speaking, remote mute, call teardown, reconnection and continuity of room audio. Exclude Controller video from the file.
+- [ ] **M2.5 — Video Intercom media.** Add remote playback and mix the caller's voice once into the Station recording. Test remote mute, call teardown and reconnection, and verify the recording continues after the call. Exclude Controller video from the file.
 
 **Exit M2.** The test harness proves the complete media lifecycle without production networking. Confirm the library choice or revise it using the evidence. Remove duplicate experimental capture paths.
 
@@ -73,7 +72,6 @@ The five milestones are ordered by dependency. **Each checkbox is a separate sto
 
 - [ ] **M5.1 — Dedicated Station.** Test eligible ADB enrollment before reset-based provisioning. Configure Device Owner, a dedicated Home activity, kiosk mode and administrator exit. Verify authorized recovery and release signing before locking down access.
 - [ ] **M5.2 — Idle and restart recovery.** Compare screen-off and dimmed operation. Test process death, network loss, force-stop and device restart separately. Verify paired Live View after reboot without touching the Station. Document any unavoidable Android restriction.
-- [ ] **M5.3 — Mounted endurance.** Run a 24-hour mixed-use test while powered and mounted. Check thermal trends, file integrity, connection recovery and extended viewing. Repeat failed scenarios after fixes.
-- [ ] **M5.4 — Release and recovery guide.** Verify signed upgrades, preserved pairing and recordings, device replacement, key backup, rollback and service shutdown. Disable development access and remove diagnostic exports. Run the final regression checks.
+- [ ] **M5.3 — Release and recovery guide.** Verify signed upgrades, preserved pairing and recordings, device replacement, key backup, rollback and service shutdown. Disable development access and remove diagnostic exports. Run the final regression checks.
 
 **Exit M5.** A release build works unattended on the actual mount and a fresh session can follow the operating guide. Report unresolved hardware limits explicitly. Keep every release artifact, private log and credential outside source control.

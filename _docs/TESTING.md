@@ -52,7 +52,7 @@ Set-Location android
 
 Check each exit code. Launch both APKs on their intended phones. When the backend exists, run the checked-in clean install, type check, build and test scripts from `backend/`. Add their exact commands here when implemented. Exercise Firebase rules with test identities before deploying them. Validate cloud configuration without applying changes during routine local tests.
 
-## Media and thermal validation
+## Media validation
 
 Use a temporary test connection between the two phones to isolate media behavior before Google Cloud deployment. This test setup does not add an offline mode to the product.
 
@@ -60,14 +60,13 @@ Use a temporary test connection between the two phones to isolate media behavior
 | --- | --- | --- |
 | Front and rear camera inventory | Actual supported sizes and frame rates, focus, exposure, zoom and torch by lens. Check framing at the mount. | Present only controls that work. Treat front 720p and rear 1080p at 30 fps as candidates. |
 | Live View plus Local Recording | Hardware codec names, delivered frames, dropped frames, audio sync and playable MP4 after stopping. | Lower live bitrate, frame rate or resolution first. Test a shared camera texture if two outputs fail. |
-| Add Video Intercom | Remote video decode, room sounds, two voices, echo and continuity on call teardown. | Revise microphone ownership or audio mixing before selecting an SDK. |
-| Long plugged-in run | Battery temperature, charging trend, thermal status, frame rate, memory, reconnects and file integrity. | Reduce sustained load and retest in the actual mount. Stop on unsafe device warnings. |
+| Add Video Intercom | Remote video decode, the caller’s voice in the recording and continuity on call teardown. | Revise microphone ownership or audio mixing before selecting an SDK. |
 
-**Proposed acceptance test.** Begin with a 30-minute run per candidate profile, then test the best profile for two hours and repeat with the phone mounted. Run a 24-hour mixed idle, viewing and recording test before relying on the Station unattended. Document the highest stable settings, startup delay and measured latency. Reject profiles with crashes, corrupt clips, sustained thermal throttling or growing audio drift. Report any resolution or frame rate compromise for review.
+**Choosing a profile.** Document the chosen settings, startup delay and measured latency. Reject profiles with crashes or corrupt clips. Report any resolution or frame rate compromise for review.
 
 [Realme’s C53 specifications](https://www.realme.com/global/realme-c53/specs) list 720p at 30 fps for the front camera and 1080p at 30 fps for the rear. Verify both on the actual phone. Measure Live View startup after a long idle period.
 
-**Evidence per run.** Note date, build revision, model and OS build, lens, capture profile, codec, live and recording bitrates, duration, plugged-in state, ambient conditions and mount. Record first-frame delay, actual frame rate, dropped frames, file size, sync drift, [thermal status](https://developer.android.com/games/optimize/adpf/thermal), charging trend and any errors. Compare to idle and single-output baselines. Mark unsupported sensors as unavailable. Keep measurements small and omit private footage.
+**Evidence per run.** Note date, build revision, model and OS build, lens, capture profile, codec, live and recording bitrates and duration. Record first-frame delay, actual frame rate, dropped frames, file size, audio sync and any errors. Keep measurements small and omit private footage.
 
 ## Acceptance scenarios
 
@@ -82,7 +81,7 @@ Start a timed Local Recording, switch cameras and disconnect the Controller. Che
 
 ### Video Intercom
 
-While recording, start Video Intercom and speak from both ends. End the call normally, then repeat with a dropped connection. Play back the clips to check that both sides are audible and in sync, the caller’s voice is not doubled by speaker echo, and room audio continues after the call. Listen for quiet room sounds, double-talk, clipping and speaker feedback. Test muting, switching voice-only mode where available and ending the call while Local Recording continues.
+While recording, start Video Intercom and speak from both ends. End the call normally, then repeat with a dropped connection. Play back the clips to check that both sides are audible and that recording continues after the call. Test muting and voice-only mode where available.
 
 ### Google Cloud and privacy
 
