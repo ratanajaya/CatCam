@@ -59,7 +59,7 @@ Set-Location android
 .\gradlew.bat :station:assembleRelease :controller:assembleRelease
 ```
 
-Check each exit code. M1.1 ends with PC checks. Run the device checks from M1.2 onward. Exercise Firebase rules with test identities before deploying them. Validate cloud configuration without applying changes during routine local tests.
+Check each exit code. Exercise Firebase rules with test identities before deploying them. Validate cloud configuration without applying changes during routine local tests.
 
 ### Session contract checks
 
@@ -78,7 +78,7 @@ Set-Location ..
 node --test tools/webrtc-peer/receiver.test.mjs
 ```
 
-Check each exit code. Both languages read [the same fixtures](../contracts/fixtures/v1.json). For a focused Kotlin rerun use `.\gradlew.bat :shared:testDebugUnitTest --tests com.catcam.shared.session.SessionTest` in `android/`. The Station callback simulates media operations. Verify response contents, operation counts, time boundaries and Controller readiness. For M3.1, repeat the M1 signing, alignment and separate launch loop below through the end of the role loop. No permission changes or media probes are needed.
+Check each exit code. Both languages read [the same fixtures](../contracts/fixtures/v1.json). For a focused Kotlin rerun use `.\gradlew.bat :shared:testDebugUnitTest --tests com.catcam.shared.session.SessionTest` in `android/`. The Station callback simulates media operations. Verify response contents, operation counts, time boundaries and Controller readiness.
 
 ### Authorization, pairing and reachability
 

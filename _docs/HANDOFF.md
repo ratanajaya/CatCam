@@ -9,17 +9,3 @@
 **Next** — M4.1 — inspect the current Live View controls and supported media settings, then implement and verify quality, audio and camera controls with truthful status/retry behavior and preserved recording quality. Stop before M4.2. M3 is complete; no M4 implementation was performed in this session.
 
 **Decisions** — Hosted direct mode had incorrectly selected emulator forwarding with destination port zero; hosted modes now forward only their coordination fixture, with regression tests for local/direct/relay options. ADB diagnostics require execution outside the tool sandbox on this PC. No cloud deployment or settings changes were needed. Direct-first routing, 3600-second credentials, DPAPI owner state, normal pairing profiles and recordings were preserved. [Relay configuration decisions](results/M3-relay.md) and [teardown review](results/M3-exit.md).
-
-## Prompt for the next development session
-
-> Read `_docs/HANDOFF.md` and the relevant section of `_docs/MILESTONES.md`. Implement only the next unfinished checkpoint. Preserve existing work, run its acceptance checks and leave a clean, buildable baseline. Update the checklist and replace the handoff with actual results, blockers and the exact next action. Stop before the following checkpoint.
-
-## How to update this file
-
-Replace the current state above after each session. Keep this file short. Put measurements in a linked report rather than pasting logs. Retain the reusable prompt and the following fields.
-
-- **Completed** — Last verified checkpoint, revision if known, and working behavior.
-- **Verification** — Exact commands, results, hardware tested and evidence links. Distinguish failed, skipped and passed checks.
-- **Outstanding** — Remaining risks, manual setup, changes left uncommitted and any unrelated work to preserve.
-- **Next** — One checkpoint ID, first action and expected result. If blocked, identify the smallest step that would unblock it.
-- **Decisions** — Link any changed design or requirement and its supporting evidence. Never include credentials or private device data.

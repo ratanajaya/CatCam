@@ -17,6 +17,6 @@ Monitor the cats privately from a Samsung Galaxy A26 running Android 16. A plugg
 
 ## How to interpret the plan
 
-The product requirements reflect the owner's decisions. The implementation choices are proposals. Actual phone measurements decide which media configuration ships. Keep observed results separate from targets.
+The product requirements reflect the owner's decisions. Architecture includes implemented behavior and future plans; consult the linked results for verified measurements and limits.
 
 Use the [planning brief](https://chatgpt.com/space/page_70bfb9d4714c81918efc65c1e7576b6a) for the original discussion. Keep the local documents current as implementation proceeds. Record changed technical decisions and their evidence in the affected document.

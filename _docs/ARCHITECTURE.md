@@ -1,6 +1,6 @@
 # Cat Cam architecture
 
-This is the proposed technical design for the [agreed behavior](REQUIREMENTS.md). Validate simultaneous streaming, recording and audio continuity before committing to an SDK. Use two independently installable native Kotlin apps with Jetpack Compose.
+This describes the current design and planned features for the [agreed behavior](REQUIREMENTS.md). The two independently installable Android apps use Kotlin and Jetpack Compose; linked reports distinguish verified behavior from plans.
 
 ## Connection and ownership
 
@@ -27,7 +27,7 @@ flowchart LR
     S -->|Local Recording| F
 ```
 
-**Proposed connection path.** Try direct, encrypted WebRTC first. When networks block it, use an encrypted TURN relay on Google Compute Engine. Test both paths and measure latency, relay usage and reconnection during long sessions. Internet access is required for setup and reconnection even on home Wi-Fi. Control messages are small. Keep media and file bytes out of the database. See [bandwidth and alternatives](STREAMING.md).
+**Connection path.** Try direct, encrypted WebRTC first. When networks block it, use an encrypted TURN relay on Google Compute Engine. Test both paths and measure latency, relay usage and reconnection during long sessions. Internet access is required for setup and reconnection even on home Wi-Fi. Control messages are small. Keep media and file bytes out of the database. See [bandwidth and alternatives](STREAMING.md).
 
 ## Station Pairing and access
 
@@ -98,9 +98,9 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 The production design still has two Android apps. During development, [the Windows test peer](TESTING.md#testing-with-one-phone) supplies the other end of a session. Keep it outside the APKs. Use one small test tool with scripted actions and no user-facing controls. Reuse the session contracts. The PC needs no access to the owner's camera, microphone or desktop input.
 
-## Proposed monorepo
+## Repository layout
 
-Use one repository and add modules only as the corresponding feature arrives. Keep the names Cat Cam Station and Cat Cam Controller in app labels, documentation and user-facing messages.
+Add modules only as the corresponding feature arrives. Keep the names Cat Cam Station and Cat Cam Controller in app labels, documentation and user-facing messages.
 
 | Path | Responsibility |
 | --- | --- |
