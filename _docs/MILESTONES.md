@@ -60,9 +60,11 @@ No milestone requires a second handset, an emulator, mobile data or a timed endu
 - [x] **M3.P3 — Repeatable deployment verification (local).** Add one command for backend, Firebase emulator, bootstrap syntax and mocked Terraform checks. Verify both Android packages remain buildable. These preparation checkpoints do not satisfy hosted acceptance. [Verification](results/M3-preparation.md)
 - [x] **M3.D1 — Hosted deployment baseline.** Provision authorized project services, deploy the immutable backend and restricted Firebase configuration, verify hosted authorization and TURN listeners, and build configured APKs. This does not replace the phone/PC media acceptance checks below. [Deployment results](results/M3-hosted.md)
 - [x] **M3.5b — Hosted direct WebRTC.** Use authorized Google Cloud signaling between the Realme and PC peer over Wi-Fi. Verify encrypted Live View, a direct route and correct recording state after reconnect. Exercise the actual Controller app separately against the PC acting as a Station. [Realme/PC results](results/M3-direct.md)
-- [ ] **M3.6b — Hosted relay fallback.** Configure coturn on Compute Engine with temporary credentials. Force relay between the Realme and PC, test connection loss and credential renewal, and measure latency and traffic. Confirm deployment, cost monitoring and teardown procedures. [Relay/renewal checks passed; final direct regression blocked by ADB](results/M3-relay.md).
+- [x] **M3.6b — Hosted relay fallback.** Configure coturn on Compute Engine with temporary credentials. Force relay between the Realme and PC, test connection loss and credential renewal, and measure latency and traffic. Confirm deployment, cost monitoring and teardown procedures. [Relay/renewal evidence](results/M3-relay.md); [final direct regression and exit checks passed](results/M3-exit.md).
 
 **Exit M3.** The Realme and authorized PC peer connect directly and through a forced relay. Revoked identities cannot connect. Release builds contain no test shortcut. Document the deployed configuration and how to remove billable resources without exposing credentials.
+
+**Passed 22 December 2026** for the agreed Realme C53 / headless PC scope. Both hosted direct roles passed after correcting the fixture's zero-port ADB forwarding bug; revoked session/ICE requests were denied, release manifests were checked and a deletion-only runtime teardown plan was reviewed without applying it. [Evidence and limits](results/M3-exit.md). M4 has not started.
 
 ## M4. Complete the two apps
 

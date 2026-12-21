@@ -1,6 +1,6 @@
 # Cat Cam deployment guide
 
-The templates prepare a public HTTPS Cloud Run endpoint with Firebase authentication inside the app, plus a single IPv4 coturn VM. Local configuration checks pass. Hosted provisioning has started in `jayainternal`; see [deployment status](../_docs/results/M3-hosted.md) for actual resources and remaining checks. Hosted media acceptance remains open.
+The templates prepare a public HTTPS Cloud Run endpoint with Firebase authentication inside the app, plus a single IPv4 coturn VM. Hosted direct and forced-relay acceptance now pass in `jayainternal` for the Realme C53 / headless PC scope. See [deployed resources](../_docs/results/M3-hosted.md), [relay measurements](../_docs/results/M3-relay.md) and [M3 exit checks and limits](../_docs/results/M3-exit.md). Billable resources remain running.
 
 ## Local checks
 
@@ -44,7 +44,7 @@ For the configured Realme/PC setup, `./tools/test-hosted-relay.ps1 -Run` from th
 
 Coturn's `bps-capacity` reserves `max-bps` for each allocation, rather than simply throttling aggregate traffic after allocation. The current 1,000,000 bytes/s per allocation and 16,000,000 bytes/s capacity cover the existing 16-allocation quota, including overlap during renewal and reconnects. The per-allocation ceiling is 8 Mbps per direction; total reservation capacity is 128 Mbps per direction. These are capacity limits, not cost estimates. Both clients bundle audio/video on one ICE transport. The local deployment check verifies that bandwidth reservations do not silently reduce the allocation quota. The port range and authentication remain independently bounded.
 
-Use independent test identities and the same HTTPS service for the PC and Realme. The local PC harness deliberately requires emulators. Adapt the peer's authentication and fixture setup for a hosted test before counting M3.5 or M3.6 as complete. Keep local scope and hosted evidence separate.
+Use independent test identities and the same HTTPS service for the PC and Realme. The harness selects the isolated hosted fixture with `--hosted ../build/hosted-client.json`; the default local fixture requires emulators. Hosted direct media uses `node test/phone.ts --media --hosted ../build/hosted-client.json` from `backend/` with the [documented temporary permissions](../_docs/TESTING.md). Keep local scope and hosted evidence separate.
 
 - Start with normal ICE. Confirm a selected pair with no relay candidate. Measure time to first decoded media, RTT, video and audio bytes, drops and reconnect time. Keep a short Station recording running across a connection interruption and compare ID, clip and deadline.
 - In the isolated test project set `force_relay = true`, review a fresh plan and deploy. Start a new session and verify a relay pair on both endpoints. Test UDP and TCP reachability, disconnection, revocation and credential renewal. Record actual VM transfer from Cloud Monitoring alongside media stats. Restore `force_relay = false` after the test.

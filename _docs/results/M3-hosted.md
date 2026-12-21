@@ -48,6 +48,6 @@ To remove runtime resources, review and apply a destroy plan using this protecte
 
 ## Remaining acceptance
 
-**Update:** [M3.5b hosted direct checks](M3-direct.md) now pass using a normally verified owner and the hosted phone/PC fixture. M3.6b remains open for forced relay, connection loss and real credential renewal. Two-phone compatibility, Galaxy A26 behavior, Android 16 and unattended Station operation remain unverified. Existing emulator identities on a previously used app may need a deliberate pairing reset before everyday cloud enrollment; do not clear app data or recordings automatically.
+**Update, 22 December 2026:** [M3.5b hosted direct checks](M3-direct.md), [M3.6b relay/renewal checks](M3-relay.md) and the [final M3 exit review](M3-exit.md) now pass using a normally verified owner and the hosted phone/PC fixture. Two-phone compatibility, Galaxy A26 behavior, Android 16 and unattended Station operation remain unverified. Existing emulator identities on a previously used app may need a deliberate pairing reset before everyday cloud enrollment; do not clear app data or recordings automatically.
 
 The deployment baseline is committed as `ff74a6e`; subsequent checkpoint changes are separate. Existing unrelated work was preserved. No credentials, raw captures or device identifiers are included in this report.

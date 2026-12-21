@@ -1,6 +1,6 @@
 # Hosted relay and renewal verification
 
-21 December 2026, following `6047ae4`. The owner authorized this checkpoint and then requested an early wrap-up to conserve quota.
+21 December 2026, following `6047ae4`. The owner authorized this checkpoint and then requested an early wrap-up to conserve quota. **Update, 22 December:** the ADB harness bug was resolved, both hosted direct roles passed again and M3.6b/M3 exit checks are complete. [Final regression, teardown review and limits](M3-exit.md).
 
 ## Passed
 
@@ -18,8 +18,8 @@ The test runner permits only updates to the existing API revision, restores norm
 
 Runtime image is now pinned to `sha256:a85f2f2d1330b02aeab1e7eb0e37ac583ac36e57d212a807c3c5dd2276689ef3` in the existing Jakarta repository (Cloud Build `ff63b86f-26e3-4817-800c-b84962bbdba4`). Final checks confirmed `CATCAM_FORCE_RELAY=false`, `CATCAM_TURN_TTL_SECONDS=3600`, one owner account, no Station database records and a completed exact-ID cleanup manifest. A normal Terraform plan reported no drift. Existing VM baseline cost is unchanged; actual traffic charges depend on use.
 
-## Remaining before closing M3
+## Initial blocker and completion
 
-M3.6b remains unchecked. The final direct-mode phone regression after bundling was blocked by ADB reverse-forwarding failure before instrumentation. A trial automatic-port workaround also failed and was reverted. ADB still enumerated the Realme and shell access worked. Do not infer a direct-media pass from the restored cloud policy; resolve forwarding and rerun the previously documented hosted direct command first. Review remaining teardown/coverage checks before closing the M3 exit gate. TCP listeners were previously verified, but this run measured UDP relay media; full TCP-media and one-hour-duration coverage are not claimed.
+The initial session left M3.6b unchecked because the final direct-mode regression after bundling failed before instrumentation. A trial automatic-port workaround also failed and was reverted. ADB still enumerated the Realme and shell access worked. The next session reproduced `Invalid destination port: '0'`: hosted direct mode incorrectly selected emulator forwarding. Correcting the mode branch allowed both Realme roles to pass twice. Explicit revoked-session/ICE denial, release-package inspection, monitoring and a reviewed teardown plan completed the M3 exit gate. See [completion evidence](M3-exit.md). This relay run measured UDP media; full TCP-media and one-hour-duration coverage are not claimed.
 
 Reproduce the controlled relay check with `./tools/test-hosted-relay.ps1 -Run` after applying any reviewed VM changes, then refresh counters with `./tools/relay-traffic.ps1`. Keep client configuration, Terraform inputs/state and DPAPI enrollment credentials in ignored local storage. No private footage, account credentials or device identifiers are committed.

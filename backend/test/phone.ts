@@ -9,6 +9,7 @@ import { hostedFixture } from "./hosted-fixture.ts";
 import { decodeMessage, type Scope } from "../src/messages.ts";
 import { StationSession } from "../src/session.ts";
 import { mediaPeer } from "./media.ts";
+import { phoneProbeArgs } from "./phone-options.ts";
 
 const exec = promisify(execFile);
 async function adb(...args: string[]) {
@@ -206,6 +207,8 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     }
     case "/revoked":
       await post(controller.token, { action: "status", stationId }, 403);
+      await post(controller.token, { action: "open", stationId, connectionId: randomUUID() }, 403);
+      await post(controller.token, { action: "ice", stationId, sessionId: scope.sessionId }, 403);
       break;
     default: throw new Error("Unknown fixture step");
   }
@@ -224,6 +227,7 @@ const fixture = createServer(async (req, res) => {
 });
 const forwards: string[] = [];
 async function reverse(hostPort: number) {
+  assert(Number.isInteger(hostPort) && hostPort > 0 && hostPort <= 65535, "ADB reverse requires a listening port");
   const port = String(hostPort);
   await phone("reverse", "--no-rebind", "tcp:" + port, "tcp:" + port);
   forwards.push(port);
@@ -235,14 +239,8 @@ try {
   await once(fixture, "listening");
   const address = fixture.address();
   assert(address && typeof address !== "string");
-  const args = ["-e", "fixture", await reverse(address.port)];
-  if (hosted) args.push("-e", "hosted", "true");
-  if (relayTest) args.push("-e", "relay", "true");
-  else args.push("-e", "api", await reverse(port), "-e", "auth", await reverse(9099));
-  if (media) {
-    if (media.port) await reverse(media.port);
-    args.push("-e", "media", "true");
-  }
+  const args = await phoneProbeArgs({ hosted, relayTest, media: !!media,
+    fixturePort: address.port, apiPort: port, mediaPort: media?.port }, reverse);
   await phone("shell", "am", "force-stop", "com.catcam.station");
   for (const role of ["controller", "station"]) {
     const pkg = "com.catcam." + role;
