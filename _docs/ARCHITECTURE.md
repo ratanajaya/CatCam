@@ -31,7 +31,7 @@ flowchart LR
 
 ## Station Pairing and access
 
-**Proposed Station Pairing.** During local setup, the Station displays a short-lived, single-use QR challenge. The owner signs in through Firebase Authentication on the Controller, scans the challenge and confirms the device on the Station. Cloud Run records a revocable grant for that Station and Controller. Use [Android Keystore](https://developer.android.com/privacy-and-security/keystore) for device keys. Require proof of the paired device for new sessions. Recover from a lost Controller through administrator access at the Station and revoke its grant.
+**Station Pairing.** Each installation uses a separate Firebase anonymous identity. Android Keystore protects its saved refresh token. The Controller scans the Station's two-minute QR challenge and signs in with a verified owner account. The [service](../backend/README.md) validates both ID tokens and consumes the challenge transactionally. The Station operator compares the account and Controller ID before approving. Only that Controller installation receives access. The Station can revoke the grant and clear the feed in one operation. [Local tests](results/M3.md) used the Firebase emulators. Administrator protection of local controls is still required for unattended deployment.
 
 **Authorization.** Use separate device identities, [Firebase Realtime Database rules](https://firebase.google.com/docs/database/security) scoped to each pairing and server-side authorization for privileged operations. Deny unknown, expired, replayed and revoked requests. Bind WebRTC session negotiation to the authenticated devices. Test unpaired and revoked PC test identities. Keep credentials, raw media and private signaling details out of logs.
 
@@ -48,6 +48,12 @@ flowchart LR
 6. Close unused capture and network resources. Restore the Station's idle display and maintain lightweight presence. Show last contact separately from confirmed camera readiness.
 
 ### Command behavior
+
+**Foreground transport.** While the paired Station is in the foreground it contacts the service every three seconds. A missed 15-second lease or a changed connection ID clears pending work. The Controller checks last contact, opens a scoped session, waits for Station state and sends `readStatus` or `liveView`. All writes go through the service. The Realtime Database feed is readable only by the Station and the current Controller. Transport errors rotate the Station connection ID. Neither phone has a LAN fallback. Revisit polling frequency and costs before long-running deployment.
+
+**Live View.** The Controller gathers a receive-only offer with a scoped ICE configuration. The Station checks the request, acquires capture and sends the answer alongside its acknowledgment. Both use complete descriptions. The Controller waits for decoded video before reporting Live View. Its watch requests renew a 15-second lease. Hangup, revocation, transport failure or lease expiry releases the peer at the next Station check. A previously connected viewer retries while foregrounded. A failed initial request requires another user action. Before TURN credentials expire, open a fresh authorized session and replace the peer. This can briefly interrupt Live View. Keep the recorder outside the peer lifetime.
+
+The [v1 session contract](../contracts/README.md) defines the wire format, time checks and ordering rules. Kotlin and TypeScript use the same [test cases](../contracts/fixtures/v1.json). A fresh session starts with a full Station snapshot. Commands name the revision they observed, so a delayed stop or lens change cannot silently act on a newer recording. The transport must supply verified scope, authorization and time. [M3.1](results/M3.md) verifies these rules locally.
 
 | Request or event | Station responsibility | Controller behavior |
 | --- | --- | --- |
@@ -74,7 +80,7 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 **Audio.** [M2 device testing](results/M2.md) selected `io.github.webrtc-sdk:android:150.7871.10` for explicit microphone ownership. The Station holds the audio device and factory across peer lifetimes. Dispose a peer at a microphone block boundary. Use the platform echo-controlled mono microphone stream for uplink and mix each decoded playout block once into a separate recording buffer. Never send the mix back to the caller. Incoming video has only a display sink.
 
-**Module boundary.** The engine is in the main source set of `station-media`. The current Station links it only in debug builds until production session setup exists. The ADB instrumentation, signaling socket and PC fixtures do not ship. Keep the capture and recorder instances alive independently of a call. Serialize recorder commands off the main thread and close consumers before closing capture.
+**Module boundary.** The Station now links `station-media` in both variants. Both apps link WebRTC. The ADB instrumentation, test signaling socket and PC fixtures stay outside release builds. Keep the capture and recorder instances alive independently of a call. Serialize recorder commands off the main thread and close consumers before closing capture.
 
 **Recording state.** The Station owns the recording ID, monotonic deadline and clip list. The encoder writes a private partial file, then publishes the MP4 after muxer finalization. Finalize before switching and wait for both encoded tracks before acknowledging the new clip. If a switch fails, preserve completed clips and report the current state. The initial safety limits are 256 MiB free and Android severe thermal status. Never silently delete existing recordings.
 

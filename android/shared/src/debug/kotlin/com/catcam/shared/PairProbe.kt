@@ -1,0 +1,179 @@
+package com.catcam.shared
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.content.pm.PackageManager.PERMISSION_DENIED
+import android.os.Bundle
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import java.io.IOException
+import org.webrtc.EglBase
+import org.webrtc.RTCStatsReport
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
+
+/** ADB-only fixture. No credentials, IDs or challenges in arguments or results. */
+open class PairProbe : Instrumentation() {
+    private lateinit var args: Bundle
+    private lateinit var fixture: String
+    private var step = "setup"
+    private val media get() = args.getString("media") == "true"
+    private var measurements = ""
+
+    override fun onCreate(arguments: Bundle) {
+        super.onCreate(arguments)
+        args = arguments
+        start()
+    }
+
+    override fun onStart() {
+        val identity = DeviceIdentity(targetContext, "catcam-probe")
+        val result = runCatching {
+            fun local(name: String) = "http://127.0.0.1:" + args.getString(name)!!.toInt()
+            fixture = local("fixture")
+            val auth = local("auth")
+            fun client() = PairApi(identity, local("api"), "demo",
+                "$auth/identitytoolkit.googleapis.com", "$auth/securetoken.googleapis.com")
+            identity.clear()
+            if (!media) {
+                check(targetContext.checkSelfPermission(android.Manifest.permission.CAMERA) == PERMISSION_DENIED)
+                check(targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PERMISSION_DENIED)
+            }
+            if (targetContext.packageName == "com.catcam.station") {
+                val challenge = client().call("challenge")
+                step = "refresh"
+                val api = client()
+                check(api.call("inspect").getString("stationId") == challenge.getString("stationId"))
+                station(api, challenge)
+            } else {
+                controller(client())
+            }
+        }
+        identity.clear()
+        val error = result.exceptionOrNull()
+        val summary = if (error == null) "PairProbe passed $measurements"
+            else "PairProbe failed at $step (${error.javaClass.simpleName} ${(error as? ApiError)?.status}) " +
+                error.stackTrace.firstOrNull { it.className.startsWith("com.catcam") }
+        finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED,
+            Bundle().apply { putString("stream", summary) })
+    }
+
+    private fun peer(action: String, body: JSONObject = JSONObject()): JSONObject {
+        step = action
+        return postJson("$fixture/$action", body)
+    }
+
+    private fun station(api: PairApi, challenge: JSONObject) {
+        val claimed = peer("claim", challenge)
+        val pending = api.call("inspect")
+        val id = pending.getString("controllerId")
+        check(claimed.getString("controllerId") == id)
+        api.call("decide", JSONObject().put("pendingId", pending.getString("pendingId")).put("approve", true))
+        if (media) {
+            val activity = startActivitySync(Intent(targetContext, RuntimeActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            try {
+                step = "record"
+                withRecording { source ->
+                    StationLink(api, source).use { link ->
+                        repeat(2) { index ->
+                            link.heartbeat()
+                            peer("open")
+                            link.heartbeat()
+                            peer("live", JSONObject().put("relay", index == 1))
+                            step = "answer"
+                            link.heartbeat()
+                            check(link.streaming)
+                            peer("sample")
+                            if (index == 0) {
+                                peer("offline")
+                                check(runCatching { link.heartbeat() }.exceptionOrNull() is IOException)
+                                peer("online")
+                            } else link.heartbeat()
+                            check(!link.streaming)
+                        }
+                    }
+                }
+            } finally {
+                runOnMainSync { activity.finish() }
+            }
+            api.call("revoke", JSONObject().put("controllerId", id))
+            peer("revoked")
+            return
+        }
+        val link = StationLink(api)
+        link.heartbeat()
+        peer("open")
+        link.heartbeat()
+        peer("request")
+        link.heartbeat()
+        peer("ack")
+        peer("offline")
+        check(runCatching { link.heartbeat() }.exceptionOrNull() is IOException)
+        peer("online")
+        link.heartbeat()
+        peer("reconnect")
+        api.call("revoke", JSONObject().put("controllerId", id))
+        peer("revoked")
+    }
+
+    protected open fun withRecording(block: (StationMedia) -> Unit): Unit = error("Station only")
+
+    private fun receive(api: PairApi, id: String) {
+        val egl = EglBase.create()
+        try {
+            for (relay in listOf(false, true, true)) {
+                peer("sender", JSONObject().put("relay", relay))
+                var elapsed = 0L
+                Viewer(api, id) { elapsed }.use { viewer ->
+                    val frames = CountDownLatch(8)
+                    step = "viewer relay=$relay"
+                    runBlocking { viewer.start(egl.eglBaseContext) { frames.countDown() } }
+                    step = "frames relay=$relay"
+                    check(frames.await(10, SECONDS))
+                    check(viewer.watch())
+                    val report = CompletableFuture<RTCStatsReport>()
+                    viewer.peer.pc.getStats { report.complete(it) }
+                    val stats = report.get(3, SECONDS).statsMap
+                    val audio = stats.values.first { it.type == "inbound-rtp" && it.members["kind"] == "audio" }
+                    check(audio.members["bytesReceived"].toString().toLong() > 0)
+                    val transport = stats.values.first { it.type == "transport" }
+                    val pair = stats.getValue(transport.members["selectedCandidatePairId"].toString())
+                    val route = stats.getValue(pair.members["localCandidateId"].toString()).members["candidateType"]
+                    check((route == "relay") == relay)
+                    measurements += "received=$route "
+                    elapsed = 59 * 60_000L
+                    check(!viewer.watch())
+                }
+            }
+        } finally {
+            egl.release()
+        }
+    }
+
+    private fun controller(api: PairApi) {
+        val fixture = peer("challenge")
+        val code = PairCode(fixture.getString("stationId"), fixture.getString("challenge"))
+        step = "QR decode"
+        val scanned = PairCode.decode(code.bitmap())
+        check(scanned == code && runCatching { PairCode.parse("https://example.invalid") }.isFailure)
+        step = "sign in"
+        val claim = api.enroll(scanned, fixture.getString("email"), fixture.getString("password"))
+        peer("confirm", claim)
+        step = "read status"
+        val result = runBlocking { api.readStatus(scanned.stationId) }
+        check(result.snapshot?.revision == 1L && !result.snapshot.status.liveView)
+        if (media) receive(api, scanned.stationId)
+        peer("offline")
+        val unavailable = runCatching { runBlocking { api.readStatus(scanned.stationId) } }.exceptionOrNull()
+        check(unavailable is IOException)
+        peer("online")
+        peer("revoke")
+        val revoked = runCatching {
+            api.call("status", JSONObject().put("stationId", scanned.stationId))
+        }.exceptionOrNull()
+        check(revoked is ApiError && revoked.status == 403)
+    }
+}

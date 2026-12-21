@@ -1,0 +1,11 @@
+# Upload only container build inputs, never local dependencies, logs or credentials.
+*
+!.gcloudignore
+!.dockerignore
+!Dockerfile
+!cloudbuild.yaml
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!src/**

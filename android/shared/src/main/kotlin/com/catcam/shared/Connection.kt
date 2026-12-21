@@ -1,0 +1,202 @@
+package com.catcam.shared
+
+import android.os.SystemClock
+import com.catcam.shared.session.*
+import java.util.UUID
+import kotlinx.coroutines.delay
+import org.webrtc.EglBase
+import org.webrtc.SessionDescription
+import org.webrtc.VideoSink
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+
+private fun JSONObject.scope() =
+    Scope(getString("stationId"), getString("controllerId"), getString("sessionId"))
+
+private fun JSONObject.message(key: String) =
+    decodeMessage(Json.parseToJsonElement(getString(key)))
+
+private fun PairApi.send(message: Message, sdp: String? = null) {
+    val payload = JSONObject().put("stationId", message.scope.stationId)
+        .put("message", JSONObject(message.toJson().toString()))
+    call("send", payload.put("sdp", sdp))
+}
+
+internal fun PairApi.session(action: String, scope: Scope) = call(action, JSONObject()
+    .put("stationId", scope.stationId).put("sessionId", scope.sessionId))
+
+// One connection per foreground lifetime. Replace it after any uncertain exchange.
+internal class StationLink(private val api: PairApi, private val media: StationMedia? = null) : AutoCloseable {
+    private var connectionId = UUID.randomUUID().toString()
+    private var scope: Scope? = null
+    private var session: StationSession? = null
+    private var peer: RtcPeer? = null
+    val streaming get() = peer != null
+
+    override fun close() {
+        resetSession()
+        connectionId = UUID.randomUUID().toString()
+    }
+
+    private fun resetSession() {
+        session?.close()
+        session = null
+        scope = null
+        peer?.close()
+        peer = null
+    }
+
+    fun heartbeat() {
+        try {
+            exchange()
+        } catch (failure: Exception) {
+            close()
+            throw failure
+        }
+    }
+
+    private fun exchange() {
+        val sampledAt = SystemClock.elapsedRealtime()
+        val beat = api.call("heartbeat", JSONObject().put("connectionId", connectionId))
+        if (!beat.has("sessionId")) {
+            if (session != null) resetSession()
+            return
+        }
+        val current = beat.scope()
+        val serverMs = beat.getLong("nowMs")
+        if (current != scope) {
+            session?.close()
+            peer?.close()
+            peer = null
+            scope = current
+            val fresh = StationSession(current, media?.status(serverMs) ?: Status(Lens.FRONT, false, false))
+            session = fresh
+            api.send(State(1, current, fresh.snapshot))
+        }
+        peer?.checkConnection()
+        if (!beat.has("request")) return
+        val request = beat.message("request") as Request
+        // Include the whole round trip so a delayed response cannot extend the lease.
+        val now = serverTimeMs(serverMs, sampledAt, SystemClock.elapsedRealtime())
+        val active = checkNotNull(session)
+        var answer: String? = null
+        val reply = active.handle(request, true, now) { command ->
+            when (command) {
+                Command.ReadStatus -> Unit
+                is Command.LiveView -> {
+                    if (command.enabled) {
+                        check(peer == null && media != null && beat.has("offer"))
+                        val settings = api.session("ice", current)
+                        check(settings.getLong("nowMs") < request.expiresAtMs)
+                        val next = RtcPeer(settings, station = media)
+                        peer = next
+                        answer = next.answer(beat.getString("offer"))
+                    } else {
+                        peer?.close()
+                        peer = null
+                    }
+                }
+                else -> error("Unsupported command")
+            }
+            media?.status(serverMs) ?: active.snapshot.status
+        }
+        api.send(reply, answer)
+        if (reply is Rejection && reply.code == Code.FAILED) close()
+    }
+}
+
+internal class Viewer(
+    private val api: PairApi,
+    private val stationId: String,
+    private val elapsed: () -> Long = SystemClock::elapsedRealtime
+) : AutoCloseable {
+    private var scope: Scope? = null
+    private var connection: RtcPeer? = null
+    private var renewAt = Long.MAX_VALUE
+    val peer get() = checkNotNull(connection)
+
+    suspend fun start(egl: EglBase.Context, sink: VideoSink): Snapshot {
+        fun status() = api.call("status", JSONObject().put("stationId", stationId))
+        val presence = status()
+        check(presence.getBoolean("online"))
+        val current = api.call("open", JSONObject().put("stationId", stationId)
+            .put("connectionId", presence.getString("connectionId"))).scope()
+        scope = current
+        val controller = ControllerSession(current)
+        val settings = api.session("ice", current)
+        if (settings.has("expiresAtMs")) renewAt = elapsed() +
+            settings.getLong("expiresAtMs") - settings.getLong("nowMs") - 120_000
+        connection = RtcPeer(settings, egl = egl, sink = sink)
+        val offer = peer.offer()
+        val timeout = SystemClock.elapsedRealtime() + 25_000
+        while (SystemClock.elapsedRealtime() < timeout) {
+            delay(300)
+            val feed = status()
+            check(feed.getBoolean("online") && feed.getString("sessionId") == current.sessionId)
+            if (!feed.has("response")) continue
+            val message = feed.message("response")
+            if (!controller.receive(message)) continue
+            check(controller.ready)
+            val snapshot = checkNotNull(controller.snapshot)
+            if (message is Ack) {
+                check(snapshot.status.liveView)
+                peer.remote(SessionDescription.Type.ANSWER, feed.getString("answer"))
+                watch()
+                return snapshot
+            }
+            val now = feed.getLong("nowMs")
+            val request = Request(1, current, UUID.randomUUID().toString(), snapshot.revision,
+                now, now + 14_000, Command.LiveView(true))
+            check(controller.begin(request))
+            api.send(request, offer)
+        }
+        throw ApiError(408)
+    }
+
+    fun watch(): Boolean {
+        peer.checkConnection()
+        api.session("watch", checkNotNull(scope))
+        return elapsed() < renewAt
+    }
+
+    override fun close() {
+        connection?.close()
+        connection = null
+        scope?.let { runCatching { api.session("hangup", it) } }
+        scope = null
+    }
+}
+
+internal data class Contact(val lastContactMs: Long?, val snapshot: Snapshot?)
+
+internal suspend fun PairApi.readStatus(stationId: String): Contact {
+    fun status() = call("status", JSONObject().put("stationId", stationId))
+    val presence = status()
+    if (!presence.getBoolean("online")) {
+        return Contact(presence.optLong("lastContactMs").takeIf { it > 0 }, null)
+    }
+    val opened = call("open", JSONObject().put("stationId", stationId)
+        .put("connectionId", presence.getString("connectionId")))
+    val scope = opened.scope()
+    val controller = ControllerSession(scope)
+    val started = SystemClock.elapsedRealtime()
+    var sent = false
+    while (SystemClock.elapsedRealtime() - started < 15_000) {
+        delay(500)
+        val feed = status()
+        check(feed.getBoolean("online") && feed.getString("sessionId") == scope.sessionId)
+        if (!feed.has("response")) continue
+        val response = feed.message("response")
+        if (!controller.receive(response)) continue
+        check(controller.ready)
+        val current = checkNotNull(controller.snapshot)
+        if (sent && response is Ack) return Contact(feed.getLong("lastContactMs"), current)
+        val now = feed.getLong("nowMs")
+        val request = Request(1, scope, UUID.randomUUID().toString(), current.revision,
+            now, now + 10_000, Command.ReadStatus)
+        check(controller.begin(request))
+        send(request)
+        sent = true
+    }
+    throw ApiError(408)
+}

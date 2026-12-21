@@ -6,12 +6,15 @@ import android.os.Process
 import android.util.Log
 import org.webrtc.PeerConnectionFactory
 
-class ProbeApplication : Application() {
+open class CatCamApp : Application() {
+    open fun stationMedia(): StationMedia? = null
+
     override fun onCreate() {
         super.onCreate()
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(this).createInitializationOptions()
         )
+        if (!BuildConfig.DEBUG) return
         val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
         factory.dispose()
         Log.i("CatCam", "$packageName Android ${Build.VERSION.RELEASE} " +

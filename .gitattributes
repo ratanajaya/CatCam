@@ -2,3 +2,5 @@
 android/gradlew text eol=lf
 android/gradlew.bat text eol=crlf
 *.jar binary
+*.sh text eol=lf
+*.go text eol=lf

@@ -1,0 +1,9 @@
+# Use a dedicated build identity supplied via gcloud --service-account.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '--pull', '--platform=linux/amd64', '-t', '${_IMAGE}', '.']
+images: ['${_IMAGE}']
+timeout: 900s
+options:
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_MEDIUM

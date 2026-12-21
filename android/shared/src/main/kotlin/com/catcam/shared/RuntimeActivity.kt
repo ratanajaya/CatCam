@@ -2,6 +2,7 @@ package com.catcam.shared
 
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,7 @@ import androidx.compose.ui.unit.dp
 class RuntimeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         val title = applicationInfo.loadLabel(packageManager).toString()
         val details = runtimeDetails(packageName, Build.MODEL, Build.VERSION.RELEASE,
@@ -28,6 +30,8 @@ class RuntimeActivity : ComponentActivity() {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())
                         .padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(title, style = MaterialTheme.typography.headlineLarge)
+                        Pairing(station = packageName == "com.catcam.station")
+                        HorizontalDivider()
                         details.forEach { (label, value) ->
                             Column {
                                 Text(label, color = MaterialTheme.colorScheme.primary,

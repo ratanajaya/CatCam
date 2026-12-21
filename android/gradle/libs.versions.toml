@@ -4,3 +4,5 @@ material3 = { module = "androidx.compose.material3:material3" }
 activity-compose = { module = "androidx.activity:activity-compose", version = "1.13.1" }
 webrtc = { module = "io.github.webrtc-sdk:android", version = "150.7871.10" }
 junit = { module = "junit:junit", version = "4.13.2" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version = "1.9.0" }
+barcode = { module = "com.journeyapps:zxing-android-embedded", version = "4.3.0" }

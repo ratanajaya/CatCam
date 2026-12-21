@@ -4,6 +4,10 @@ See [M1](results/M1.md) for the baseline and [M2](results/M2.md) for the current
 
 ## Windows 11 ARM64
 
+For local deployment preparation, run `./tools/check-deployment.ps1 -WithFirebase` from the root in a fresh PowerShell using the default Java 26. This runs backend checks, Firebase emulator regression, VM bootstrap syntax and mocked Terraform plans. It does not deploy resources or touch a phone. See [deployment tooling results](results/M3-preparation.md) and [tool prerequisites](../infra/README.md#local-checks). Use JDK 21 separately for the Android commands below.
+
+**Hosted checks are separate and explicit.** With authorized ADC credentials, use `node test/hosted.ts --run-hosted ../build/hosted-client.json` from `backend/`. This creates fresh anonymous identities and removes their own records afterward; never replace emulator configuration with hosted values. The locally ignored client JSON contains `projectId`, `endpoint`, `apiKey` and `databaseUrl`. `node tools/check-turn.mjs <relay-ip>` checks UDP/TCP listeners and unauthenticated allocation denial only. See [actual deployment results and limits](results/M3-hosted.md). Neither command proves phone media or full relay operation.
+
 The development PC uses a Snapdragon X Plus. Use PowerShell, command-line builds and the Realme C53 through ADB. Android Studio and the emulator are intentionally omitted.
 
 Use the supplied Microsoft OpenJDK 21 at `C:\Users\fakew\AppData\Local\Android\jdk-21` and SDK at `C:\Users\fakew\AppData\Local\Android\Sdk`. Set JAVA_HOME and ANDROID_HOME for the project shell. Verify the Gradle daemon reports Java 21 and ARM64. Leave Oracle JDK 26 unchanged.
@@ -51,7 +55,78 @@ Set-Location android
 .\gradlew.bat :station:assembleRelease :controller:assembleRelease
 ```
 
-Check each exit code. M1.1 ends with PC checks. Run the device checks from M1.2 onward. When the backend exists, run the checked-in clean install, type check, build and test scripts from `backend/`. Add their exact commands here when implemented. Exercise Firebase rules with test identities before deploying them. Validate cloud configuration without applying changes during routine local tests.
+Check each exit code. M1.1 ends with PC checks. Run the device checks from M1.2 onward. Exercise Firebase rules with test identities before deploying them. Validate cloud configuration without applying changes during routine local tests.
+
+### Session contract checks
+
+Use Node 24 and the Android environment above. Run from the repository root. No cloud access or test credentials are needed for the contract tests. The first install requires package registry access.
+
+```powershell
+Set-Location backend
+npm ci --ignore-scripts --no-fund --no-audit
+npm run typecheck
+npm run build
+npm test
+node --test build/test/session.test.js
+Set-Location ../android
+.\gradlew.bat :station:assembleDebug :controller:assembleDebug testDebugUnitTest lintDebug :station:assembleRelease :controller:assembleRelease --console=plain
+Set-Location ..
+node --test tools/webrtc-peer/receiver.test.mjs
+```
+
+Check each exit code. Both languages read [the same fixtures](../contracts/fixtures/v1.json). For a focused Kotlin rerun use `.\gradlew.bat :shared:testDebugUnitTest --tests com.catcam.shared.session.SessionTest` in `android/`. The Station callback simulates media operations. Verify response contents, operation counts, time boundaries and Controller readiness. For M3.1, repeat the M1 signing, alignment and separate launch loop below through the end of the role loop. No permission changes or media probes are needed.
+
+### Authorization, pairing and reachability
+
+Run the [contract checks](#session-contract-checks) first. Install both debug APKs and run the M1 launch loop below through the end of the role loop. Keep camera and microphone permissions denied. Use one authorized Realme C53 and keep it on the same Wi-Fi as the PC. No screen, input, router or network settings need to change on the PC.
+
+Run the following in a **fresh** PowerShell from the repository root. Use the PC's Java 26 for Firebase CLI 16.0.1. Keep JDK 21 for Gradle. The first emulator run downloads its database jar. Tests use a throwaway project, two loopback emulators and a temporary service process.
+
+```powershell
+$env:Path = "C:\Users\fakew\AppData\Local\Android\Sdk\platform-tools;$env:Path"
+Set-Location backend
+npm run test:firebase
+npm run test:phone
+```
+
+Check both exit codes. `test:firebase` drives the HTTP service and tries direct database reads and writes using distinct Auth emulator identities. It covers approval races, expiry, denial, device and message scope, heartbeat loss, reply correlation and revocation. Keep ports 9000 and 9099 available.
+
+`test:phone` uses ADB reverse for the emulator, service and PC peer. It runs the debug Controller first, then the Station. Each role checks denied media permissions, pairing, status, endpoint loss and revocation. The Controller decodes a generated QR bitmap and uses a temporary verified account. The Station reloads its encrypted credential before confirming the PC claim. The service listener closes during the outage tests. On reconnection the Station must discard a pending Live View request. The script stops each app and removes its own forwards. Never publish raw emulator or ADB logs. See [configuration](../backend/README.md) for the hosted build and [scope of verification](results/M3.md).
+
+### Local WebRTC and TURN
+
+First run the [authorization checks](#authorization-pairing-and-reachability), including `npm run test:phone` with both permissions denied. Start in the repository root using the Firebase CLI shell, with platform-tools and Go on PATH. The verified portable Windows ARM64 Go 1.27.5 toolchain was unpacked into ignored `build/go`. The relay uses the locked Pion dependencies in `tools/turn-peer`. It binds TCP only on PC loopback and restricts relay peers to loopback. The PC and Realme need a shared LAN for the direct test. Keep the Realme unlocked in a private area. The Controller receives a generated test pattern and tone. The Station opens the front camera and microphone and makes a temporary recording in its private cache. Chrome runs muted and headless.
+
+```powershell
+$env:Path = "$PWD\build\go\bin;$env:Path"
+Set-Location tools/turn-peer
+go build -o ../../build/turn-peer.exe .
+if ($LASTEXITCODE) { throw 'Relay build failed' }
+Set-Location ../../backend
+$phone = Read-Host 'Realme ADB serial'
+if ((adb -s $phone shell getprop ro.product.model) -ne 'RMX3760') { throw 'Wrong handset' }
+$pkg = 'com.catcam.station'
+$added = @()
+try {
+    $state = adb -s $phone shell dumpsys package $pkg
+    foreach ($permission in 'android.permission.CAMERA','android.permission.RECORD_AUDIO') {
+        if (!($state -match "${permission}: granted=true")) {
+            adb -s $phone shell pm grant $pkg $permission
+            if ($LASTEXITCODE) { throw 'Grant failed' }
+            $added += $permission
+        }
+    }
+    npm run test:media
+    if ($LASTEXITCODE) { throw 'Media check failed' }
+} finally {
+    adb -s $phone shell am force-stop $pkg
+    adb -s $phone shell am force-stop com.catcam.controller
+    foreach ($permission in $added) { adb -s $phone shell pm revoke $pkg $permission }
+    adb -s $phone shell run-as $pkg ls -A cache/live-test
+}
+```
+
+Expect Controller routes `host`, `relay`, `relay` and PC receiver pairs `host/host` and `relay/relay`. The viewer advances a test clock to minute 59 to exercise the renewal decision. The PC checks the initial recording against the post-outage snapshot, including the current clip and deadline. The Station decodes a frame from the finalized MP4 and checks audio metadata. Expect an empty test directory after cleanup. Inspect any leftovers if a process is interrupted. Never remove unrelated forwards or Station recordings. See [local measurements](results/M3.md#local-direct-and-relay-tests) and [deployment preparation](../infra/README.md).
 
 ### Repeating the M1 device checks
 

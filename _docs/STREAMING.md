@@ -2,7 +2,7 @@
 
 **Google Cloud hosts the services.** The proposed design uses Firebase for Station availability and commands, Cloud Run for short authorization requests, and [coturn](https://github.com/coturn/coturn) on Compute Engine for encrypted WebRTC relay when the two phones cannot connect directly. Verify direct and forced relay paths between the Realme and Windows PC over Wi-Fi. Carrier behavior remains unverified unless separately tested. No cloud recording is required.
 
-**Decision.** Use Google Cloud for hosted infrastructure and require internet access to establish each session. Favor quality and reliability without a fixed monthly ceiling. Direct WebRTC with a Google-hosted relay remains a proposal to test. Neither phone needs to publish video while idle.
+**Decision.** Use Google Cloud for hosted infrastructure and require internet access to establish each session. Favor quality and reliability without a fixed monthly ceiling. [Local tests](results/M3.md#local-direct-and-relay-tests) verified direct media over Wi-Fi and forced TURN over a loopback relay. The [deployment guide](../infra/README.md) covers the hosted coturn test, cost checks and teardown. Neither phone needs to publish video while idle.
 
 ## Usage estimates
 

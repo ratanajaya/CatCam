@@ -4,8 +4,8 @@ export function checkProgress(stats, previous) {
 }
 
 // Executed in a fresh, muted, headless Chrome tab. Never request local devices.
-export async function answer(offer, intercom) {
-    const pc = new RTCPeerConnection({ iceServers: [] })
+export async function answer(offer, intercom, settings = { iceServers: [] }) {
+    const pc = new RTCPeerConnection(settings)
     let audio, timer, outbound
     window.endCall = () => {
         clearInterval(timer)
@@ -22,7 +22,11 @@ export async function answer(offer, intercom) {
         video.srcObject = streams[0]
         video.play()
     }
-    await pc.setRemoteDescription({ type: 'offer', sdp: offer })
+    if (offer) await pc.setRemoteDescription({ type: 'offer', sdp: offer })
+    else {
+        for (const kind of ['video', 'audio']) pc.addTransceiver(kind, { direction: 'recvonly' })
+        window.acceptAnswer = sdp => pc.setRemoteDescription({ type: 'answer', sdp })
+    }
     if (intercom) {
         const canvas = document.createElement('canvas')
         canvas.width = 320
@@ -50,7 +54,7 @@ export async function answer(offer, intercom) {
         outbound.addTrack(voice)
         for (const track of outbound.getTracks()) pc.addTrack(track, outbound)
     }
-    await pc.setLocalDescription(await pc.createAnswer())
+    await pc.setLocalDescription(offer ? await pc.createAnswer() : await pc.createOffer())
     if (pc.iceGatheringState !== 'complete') {
         await new Promise(resolve => {
             pc.onicegatheringstatechange = () => {
