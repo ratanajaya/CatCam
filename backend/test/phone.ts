@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
-import { device, setup } from "./emulators.ts";
+import { hostedFixture } from "./hosted-fixture.ts";
 import { decodeMessage, type Scope } from "../src/messages.ts";
 import { StationSession } from "../src/session.ts";
 import { mediaPeer } from "./media.ts";
@@ -23,8 +23,13 @@ assert.equal(matches.length, 1, "Connect one Realme C53");
 const phone = (...args: string[]) => adb("-s", matches[0]![1]!, ...args);
 assert.equal((await phone("shell", "getprop", "ro.product.model")).trim(), "RMX3760");
 
-const media = process.argv.includes("--media") ? await mediaPeer() : undefined;
-const { port, owner, post, close, disconnect, reconnect } = await setup(Date.now, media?.relay);
+const hostedIndex = process.argv.indexOf("--hosted");
+const hosted = hostedIndex >= 0;
+const media = process.argv.includes("--media") ? await mediaPeer(!hosted) : undefined;
+const remote = hosted ? await hostedFixture(process.argv[hostedIndex + 1]!) : undefined;
+const emulator = hosted ? undefined : await import("./emulators.ts");
+const { port, owner, post, close, disconnect, reconnect } = remote ?? await emulator!.setup(Date.now, media?.relay);
+const device = remote?.device ?? emulator!.device;
 const account = await owner();
 const station = await device();
 const controller = await device();
@@ -63,6 +68,10 @@ let previousRecording: unknown;
 
 async function handle(path: string, input: Record<string, string | boolean>) {
   switch (path) {
+    case "/identity":
+      assert(remote, "Hosted identity tracking only");
+      remote.track(String(input.uid));
+      break;
     case "/offline":
       await responder;
       await disconnect();
@@ -75,6 +84,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       return { ...qr, email: account.email, password: account.password };
     }
     case "/confirm": {
+      if (remote) remote.track(String(input.controllerId));
       const candidate = await post(station.token, { action: "inspect" });
       assert(candidate.controllerId === input.controllerId && candidate.email === account.email);
       await post(station.token, { action: "decide", pendingId: candidate.pendingId, approve: true });
@@ -90,6 +100,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       break;
     case "/claim":
       stationId = String(input.stationId);
+      remote?.track(stationId);
       return post(controller.token, { action: "claim", stationId, challenge: input.challenge }, 200, account.token);
     case "/open": {
       const online = await status();
@@ -100,12 +111,12 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     }
     case "/sender":
       await responder;
-      media!.relay.force = input.relay === true;
+      if (media?.relay) media.relay.force = input.relay === true;
       responder = respond(true);
       responder.catch(error => console.error("Sender failed", error.name, typeof error.actual === "number" ? error.actual : ""));
       break;
     case "/live": {
-      media!.relay.force = input.relay === true;
+      if (media?.relay) media.relay.force = input.relay === true;
       const state = decodeMessage(JSON.parse((await status()).response));
       assert(state.type === "state" && !state.snapshot.status.liveView);
       const recording = state.snapshot.status.recording;
@@ -124,7 +135,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       const ack = decodeMessage(JSON.parse(feed.response));
       assert(ack.type === "ack" && ack.snapshot.status.liveView && feed.answer);
       await media!.sample(feed.answer);
-      if (media!.relay.force) {
+      if (media?.relay?.force) {
         await post(controller.token, { action: "hangup", stationId, sessionId: scope.sessionId });
       }
       break;
@@ -183,10 +194,11 @@ try {
   await once(fixture, "listening");
   const address = fixture.address();
   assert(address && typeof address !== "string");
-  const args = ["-e", "fixture", await reverse(address.port), "-e", "api", await reverse(port),
-    "-e", "auth", await reverse(9099)];
+  const args = ["-e", "fixture", await reverse(address.port)];
+  if (hosted) args.push("-e", "hosted", "true");
+  else args.push("-e", "api", await reverse(port), "-e", "auth", await reverse(9099));
   if (media) {
-    await reverse(media.port);
+    if (media.port) await reverse(media.port);
     args.push("-e", "media", "true");
   }
   await phone("shell", "am", "force-stop", "com.catcam.station");
@@ -198,7 +210,7 @@ try {
       if (!result.includes("PairProbe passed")) {
         throw new Error(result.match(/PairProbe failed[^\r\n]+/)?.[0] ?? "Instrumentation failed");
       }
-      console.log(role + " pairing, status, endpoint outage and revocation passed");
+      console.log(role + (hosted ? " hosted pairing, status, disconnect and revocation passed" : " pairing, status, endpoint outage and revocation passed"));
       if (media) console.log(result.match(/PairProbe passed[ a-z=]*/)?.[0]);
     } finally {
       await phone("shell", "am", "force-stop", pkg);

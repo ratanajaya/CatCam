@@ -48,6 +48,6 @@ To remove runtime resources, review and apply a destroy plan using this protecte
 
 ## Remaining acceptance
 
-**M3.5b and M3.6b remain unchecked.** No verified enrollment owner account has been created. Provision that account through normal verification, pair the actual apps/PC peer, then test hosted direct media, forced relay media, reconnection with recording continuity and real credential renewal. The existing media harness remains emulator-only. This deployment does not prove phone media, two-phone compatibility, Galaxy A26 behavior, Android 16 or unattended Station operation. Existing emulator identities on a previously used app may need a deliberate pairing reset before cloud enrollment; do not clear app data or recordings automatically.
+**Update:** [M3.5b hosted direct checks](M3-direct.md) now pass using a normally verified owner and the hosted phone/PC fixture. M3.6b remains open for forced relay, connection loss and real credential renewal. Two-phone compatibility, Galaxy A26 behavior, Android 16 and unattended Station operation remain unverified. Existing emulator identities on a previously used app may need a deliberate pairing reset before everyday cloud enrollment; do not clear app data or recordings automatically.
 
-All changes remain uncommitted. Existing unrelated work was preserved. No credentials, raw captures or device identifiers are included in this report.
+The deployment baseline is committed as `ff74a6e`; subsequent checkpoint changes are separate. Existing unrelated work was preserved. No credentials, raw captures or device identifiers are included in this report.

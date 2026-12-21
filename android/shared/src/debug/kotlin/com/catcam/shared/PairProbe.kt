@@ -20,6 +20,7 @@ open class PairProbe : Instrumentation() {
     private lateinit var fixture: String
     private var step = "setup"
     private val media get() = args.getString("media") == "true"
+    private val hosted get() = args.getString("hosted") == "true"
     private var measurements = ""
 
     override fun onCreate(arguments: Bundle) {
@@ -30,13 +31,26 @@ open class PairProbe : Instrumentation() {
 
     override fun onStart() {
         val identity = DeviceIdentity(targetContext, "catcam-probe")
+        // Match normal foreground app networking and capture policy on the phone.
+        val host = startActivitySync(Intent(targetContext, PairProbeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val result = runCatching {
             fun local(name: String) = "http://127.0.0.1:" + args.getString(name)!!.toInt()
             fixture = local("fixture")
-            val auth = local("auth")
-            fun client() = PairApi(identity, local("api"), "demo",
-                "$auth/identitytoolkit.googleapis.com", "$auth/securetoken.googleapis.com")
+            fun client(): PairApi {
+                if (hosted) {
+                    check(BuildConfig.ENDPOINT.startsWith("https://") && BuildConfig.FIREBASE_KEY.isNotEmpty())
+                    return PairApi(identity)
+                }
+                val auth = local("auth")
+                return PairApi(identity, local("api"), "demo",
+                    "$auth/identitytoolkit.googleapis.com", "$auth/securetoken.googleapis.com")
+            }
             identity.clear()
+            if (hosted) {
+                val enrolled = client().call("inspect")
+                peer("identity", JSONObject().put("uid", enrolled.getString("stationId")))
+            }
             if (!media) {
                 check(targetContext.checkSelfPermission(android.Manifest.permission.CAMERA) == PERMISSION_DENIED)
                 check(targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PERMISSION_DENIED)
@@ -51,6 +65,7 @@ open class PairProbe : Instrumentation() {
                 controller(client())
             }
         }
+        runOnMainSync { host.finish() }
         identity.clear()
         val error = result.exceptionOrNull()
         val summary = if (error == null) "PairProbe passed $measurements"
@@ -72,9 +87,7 @@ open class PairProbe : Instrumentation() {
         check(claimed.getString("controllerId") == id)
         api.call("decide", JSONObject().put("pendingId", pending.getString("pendingId")).put("approve", true))
         if (media) {
-            val activity = startActivitySync(Intent(targetContext, RuntimeActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            try {
+            run {
                 step = "record"
                 withRecording { source ->
                     StationLink(api, source).use { link ->
@@ -82,12 +95,15 @@ open class PairProbe : Instrumentation() {
                             link.heartbeat()
                             peer("open")
                             link.heartbeat()
-                            peer("live", JSONObject().put("relay", index == 1))
+                            peer("live", JSONObject().put("relay", !hosted && index == 1))
                             step = "answer"
                             link.heartbeat()
                             check(link.streaming)
                             peer("sample")
-                            if (index == 0) {
+                            if (hosted) {
+                                peer("offline") // Authorized hang-up, not an internet-outage test.
+                                link.heartbeat()
+                            } else if (index == 0) {
                                 peer("offline")
                                 check(runCatching { link.heartbeat() }.exceptionOrNull() is IOException)
                                 peer("online")
@@ -96,8 +112,6 @@ open class PairProbe : Instrumentation() {
                         }
                     }
                 }
-            } finally {
-                runOnMainSync { activity.finish() }
             }
             api.call("revoke", JSONObject().put("controllerId", id))
             peer("revoked")
@@ -124,7 +138,7 @@ open class PairProbe : Instrumentation() {
     private fun receive(api: PairApi, id: String) {
         val egl = EglBase.create()
         try {
-            for (relay in listOf(false, true, true)) {
+            for (relay in if (hosted) listOf(false, false) else listOf(false, true, true)) {
                 peer("sender", JSONObject().put("relay", relay))
                 var elapsed = 0L
                 Viewer(api, id) { elapsed }.use { viewer ->
@@ -166,10 +180,12 @@ open class PairProbe : Instrumentation() {
         val result = runBlocking { api.readStatus(scanned.stationId) }
         check(result.snapshot?.revision == 1L && !result.snapshot.status.liveView)
         if (media) receive(api, scanned.stationId)
-        peer("offline")
-        val unavailable = runCatching { runBlocking { api.readStatus(scanned.stationId) } }.exceptionOrNull()
-        check(unavailable is IOException)
-        peer("online")
+        if (!hosted) {
+            peer("offline")
+            val unavailable = runCatching { runBlocking { api.readStatus(scanned.stationId) } }.exceptionOrNull()
+            check(unavailable is IOException)
+            peer("online")
+        }
         peer("revoke")
         val revoked = runCatching {
             api.call("status", JSONObject().put("stationId", scanned.stationId))
