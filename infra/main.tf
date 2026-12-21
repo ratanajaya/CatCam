@@ -38,6 +38,14 @@ variable "force_relay" {
   type    = bool
   default = false
 }
+variable "turn_ttl_seconds" {
+  type    = number
+  default = 3600
+  validation {
+    condition     = var.turn_ttl_seconds >= 150 && var.turn_ttl_seconds <= 3600 && floor(var.turn_ttl_seconds) == var.turn_ttl_seconds
+    error_message = "Use an integer TURN lifetime of 150 through 3600 seconds."
+  }
+}
 variable "subnet_cidr" {
   type    = string
   default = "10.82.0.0/28"
@@ -155,6 +163,10 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "CATCAM_FORCE_RELAY"
         value = tostring(var.force_relay)
+      }
+      env {
+        name  = "CATCAM_TURN_TTL_SECONDS"
+        value = tostring(var.turn_ttl_seconds)
       }
       env {
         name = "CATCAM_TURN_SECRET"

@@ -37,6 +37,10 @@ run "bounded_deployment" {
     error_message = "Normal operation must permit direct ICE."
   }
   assert {
+    condition     = one([for env in google_cloud_run_v2_service.api.template[0].containers[0].env : env.value if env.name == "CATCAM_TURN_TTL_SECONDS"]) == "3600"
+    error_message = "Normal relay credentials must retain their one-hour lifetime."
+  }
+  assert {
     condition     = strcontains(google_compute_instance.turn.metadata_startup_script, "/versions/1:access") && !strcontains(google_compute_instance.turn.metadata_startup_script, "__VERSION__")
     error_message = "Render the pinned secret version into the VM bootstrap."
   }
@@ -49,14 +53,21 @@ run "bounded_deployment" {
 run "relay_and_rotation" {
   command = plan
   variables {
-    force_relay    = true
-    secret_version = 2
-    subnet_cidr    = "10.83.0.0/28"
+    force_relay      = true
+    secret_version   = 2
+    subnet_cidr      = "10.83.0.0/28"
+    turn_ttl_seconds = 150
   }
   assert {
     condition     = one([for env in google_cloud_run_v2_service.api.template[0].containers[0].env : env.value if env.name == "CATCAM_FORCE_RELAY"]) == "true" && strcontains(google_compute_instance.turn.metadata_startup_script, "/versions/2:access") && google_compute_subnetwork.turn.ip_cidr_range == "10.83.0.0/28"
     error_message = "Apply explicit relay policy, secret rotation and subnet selection."
   }
+}
+
+run "reject_short_lifetime" {
+  command = plan
+  variables { turn_ttl_seconds = 149 }
+  expect_failures = [var.turn_ttl_seconds]
 }
 
 run "reject_mutable_image" {

@@ -5,7 +5,9 @@ export function checkProgress(stats, previous) {
 
 // Executed in a fresh, muted, headless Chrome tab. Never request local devices.
 export async function answer(offer, intercom, settings = { iceServers: [] }) {
-    const pc = new RTCPeerConnection(settings)
+    const pc = new RTCPeerConnection({ ...settings, bundlePolicy: 'max-bundle' })
+    const iceErrors = []
+    pc.onicecandidateerror = event => iceErrors.push(event.errorCode)
     let audio, timer, outbound
     window.endCall = () => {
         clearInterval(timer)
@@ -65,7 +67,9 @@ export async function answer(offer, intercom, settings = { iceServers: [] }) {
 
     window.sample = async () => {
         const stats = await pc.getStats()
-        const result = { state: pc.connectionState }
+        const result = { state: pc.connectionState, iceState: pc.iceConnectionState, iceErrors,
+            localCandidates: [...stats.values()].filter(s => s.type === 'local-candidate').map(s => s.candidateType),
+            gatheredRelayProtocols: [...new Set([...stats.values()].filter(s => s.type === 'local-candidate' && s.candidateType === 'relay').map(s => s.relayProtocol))] }
         for (const s of stats.values()) {
             if (s.type === 'transport') {
                 const pair = stats.get(s.selectedCandidatePairId)
@@ -73,8 +77,11 @@ export async function answer(offer, intercom, settings = { iceServers: [] }) {
                     result.route = [pair.localCandidateId, pair.remoteCandidateId]
                         .map(id => stats.get(id)?.candidateType).join('/')
                     result.rttMs = pair.currentRoundTripTime * 1000
+                    result.relayProtocol = stats.get(pair.localCandidateId)?.relayProtocol
+                    result.dtlsState = s.dtlsState
                 }
             }
+            if (s.type === 'outbound-rtp') result[s.kind + 'SentBytes'] = s.bytesSent
             if (s.type !== 'inbound-rtp') continue
             if (s.kind === 'video') {
                 result.video = stats.get(s.codecId)?.mimeType

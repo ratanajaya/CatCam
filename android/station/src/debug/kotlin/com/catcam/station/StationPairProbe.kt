@@ -10,7 +10,7 @@ class StationPairProbe : PairProbe() {
     override fun withRecording(block: (StationMedia) -> Unit) {
         val directory = File(targetContext.cacheDir, "live-test")
         CameraMedia(targetContext, directory).use { source ->
-            val recording = source.recorder.start(duration = Duration.ofSeconds(90))
+            val recording = source.recorder.start(duration = Duration.ofSeconds(150))
             val file = checkNotNull(recording.current).file
             try {
                 block(source)

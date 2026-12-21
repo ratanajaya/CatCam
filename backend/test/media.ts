@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import type { Relay } from "../src/ice.ts";
 
-export async function mediaPeer(localRelay = true) {
+export async function mediaPeer(localRelay = true, hostedRelay = false) {
   const tools = "../../tools/webrtc-peer/";
   const { headless } = await import(tools + "chrome.mjs");
   const { answer, checkProgress } = await import(tools + "receiver.mjs");
@@ -25,13 +25,14 @@ export async function mediaPeer(localRelay = true) {
   }
   const chrome = await headless();
   let start = 0;
+  let lastStats: unknown;
   async function negotiate(settings: object, offer?: string): Promise<string> {
     await chrome.evaluate("window.endCall?.()");
     start = performance.now();
     const args = JSON.stringify([offer ?? null, !!offer, settings]);
     return chrome.evaluate("(" + answer.toString() + ")(..." + args + ")");
   }
-  async function sample(sdp: string) {
+  async function sample(sdp: string, keepAlive = false) {
     await chrome.evaluate("window.acceptAnswer(" + JSON.stringify(sdp) + ")");
     for (let i = 0; i < 80; i++) {
       const stats = await chrome.evaluate("window.sample()");
@@ -42,18 +43,31 @@ export async function mediaPeer(localRelay = true) {
         checkProgress(last, stats);
         assert(last.energy > 0);
         if (localRelay) assert.equal(last.route, relay?.force ? "relay/relay" : "host/host");
+        else if (hostedRelay) assert.equal(last.route, "relay/relay", "Hosted relay pair required");
         else assert(/^(host|srflx|prflx)\/(host|srflx|prflx)$/.test(last.route), "Direct candidate pair required");
         console.log({ firstMs, ...last });
-        await chrome.evaluate("window.endCall()");
+        lastStats = last;
+        if (!keepAlive) await drop();
         return;
       }
       await sleep(100);
     }
     throw new Error("No decoded video and audio");
   }
+  async function drop() { await chrome.evaluate("window.endCall?.()"); }
+  async function progress() {
+    const next = await chrome.evaluate("window.sample()");
+    checkProgress(next, lastStats);
+    console.log({ sustained: true, ...next });
+    lastStats = next;
+  }
   async function close() {
+    if (hostedRelay) {
+      try { console.log({ finalPeer: await chrome.evaluate("window.sample?.()") }); }
+      catch { console.log("Final peer statistics unavailable"); }
+    }
     relayProcess?.stdin?.end();
     await chrome.close();
   }
-  return { negotiate, sample, close, relay, port };
+  return { negotiate, sample, close, relay, port, drop, progress };
 }

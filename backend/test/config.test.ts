@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { productionConfig } from "../src/config.ts";
-import { relayConfig } from "../src/ice.ts";
+import { ice, relayConfig } from "../src/ice.ts";
 
 const base = { GCLOUD_PROJECT: "catcam-example", CATCAM_DATABASE_URL: "https://catcam-example-default-rtdb.asia-southeast1.firebasedatabase.app" };
 const relay = { CATCAM_TURN_SECRET: "ab".repeat(32), CATCAM_TURN_URLS: "turn:192.0.2.1:3478?transport=udp,turn:192.0.2.1:3478?transport=tcp" };
@@ -55,4 +55,19 @@ test("relay configuration agrees with VM secret format and rejects partial or in
     ...["x".repeat(64), "ab".repeat(16), "AB".repeat(32), relay.CATCAM_TURN_SECRET + "\n"].map(CATCAM_TURN_SECRET => ({ ...relay, CATCAM_TURN_SECRET })),
     ...["turn:host:0", "turn:host:65536", "turn:host:3478,", "https://host:3478"].map(CATCAM_TURN_URLS => ({ ...relay, CATCAM_TURN_URLS })),
   ]) assert.throws(() => relayConfig(env));
+});
+
+test("TURN lifetime supports real-clock renewal tests and preserves the normal one-hour default", () => {
+  const standard = relayConfig(relay)!;
+  assert.equal(ice(standard, 1_000_123).expiresAtMs, 4_600_000);
+  const short = relayConfig({ ...relay, CATCAM_TURN_TTL_SECONDS: "150" })!;
+  const first = ice(short, 1_000_123);
+  const next = ice(short, 1_031_123);
+  assert.equal(first.expiresAtMs, 1_150_000);
+  assert.equal(next.expiresAtMs, 1_181_000);
+  assert.notEqual(first.iceServers[0]!.username, next.iceServers[0]!.username);
+  for (const value of ["", "149", "3601", "150.5", "NaN"]) {
+    assert.throws(() => relayConfig({ ...relay, CATCAM_TURN_TTL_SECONDS: value }));
+  }
+  assert.throws(() => relayConfig({ CATCAM_TURN_TTL_SECONDS: "150" }));
 });

@@ -53,8 +53,8 @@ no-software-attribute
 stale-nonce=600
 user-quota=4
 total-quota=16
-max-bps=2000000
-bps-capacity=5000000
+max-bps=1000000
+bps-capacity=16000000
 no-stdout-log
 simple-log
 log-file=/dev/null

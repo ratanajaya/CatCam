@@ -5,6 +5,7 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_DENIED
 import android.os.Bundle
+import android.os.SystemClock
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.IOException
@@ -21,6 +22,7 @@ open class PairProbe : Instrumentation() {
     private var step = "setup"
     private val media get() = args.getString("media") == "true"
     private val hosted get() = args.getString("hosted") == "true"
+    private val relayTest get() = args.getString("relay") == "true"
     private var measurements = ""
 
     override fun onCreate(arguments: Bundle) {
@@ -69,7 +71,7 @@ open class PairProbe : Instrumentation() {
         identity.clear()
         val error = result.exceptionOrNull()
         val summary = if (error == null) "PairProbe passed $measurements"
-            else "PairProbe failed at $step (${error.javaClass.simpleName} ${(error as? ApiError)?.status}) " +
+            else "PairProbe failed at $step (${error.javaClass.simpleName} ${(error as? ApiError)?.status}) $measurements " +
                 error.stackTrace.firstOrNull { it.className.startsWith("com.catcam") }
         finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED,
             Bundle().apply { putString("stream", summary) })
@@ -91,7 +93,7 @@ open class PairProbe : Instrumentation() {
                 step = "record"
                 withRecording { source ->
                     StationLink(api, source).use { link ->
-                        repeat(2) { index ->
+                        repeat(if (relayTest) 3 else 2) { index ->
                             link.heartbeat()
                             peer("open")
                             link.heartbeat()
@@ -100,7 +102,26 @@ open class PairProbe : Instrumentation() {
                             link.heartbeat()
                             check(link.streaming)
                             peer("sample")
-                            if (hosted) {
+                            if (relayTest && index == 0) {
+                                val deadline = SystemClock.elapsedRealtime() + 45_000
+                                while (!peer("renewal").getBoolean("due")) {
+                                    check(SystemClock.elapsedRealtime() < deadline)
+                                    Thread.sleep(1000)
+                                    link.heartbeat()
+                                }
+                                measurements += "realRenewal=true "
+                            }
+                            if (relayTest && index == 1) {
+                                peer("drop")
+                                val deadline = SystemClock.elapsedRealtime() + 25_000
+                                while (link.streaming && SystemClock.elapsedRealtime() < deadline) {
+                                    Thread.sleep(1000)
+                                    try { link.heartbeat() } catch (_: IllegalStateException) { check(!link.streaming) }
+                                }
+                                check(!link.streaming)
+                                link.heartbeat()
+                                measurements += "transportLoss=true "
+                            } else if (hosted) {
                                 peer("offline") // Authorized hang-up, not an internet-outage test.
                                 link.heartbeat()
                             } else if (index == 0) {
@@ -138,15 +159,24 @@ open class PairProbe : Instrumentation() {
     private fun receive(api: PairApi, id: String) {
         val egl = EglBase.create()
         try {
-            for (relay in if (hosted) listOf(false, false) else listOf(false, true, true)) {
+            for ((index, relay) in (if (relayTest) listOf(true, true, true) else if (hosted) listOf(false, false) else listOf(false, true, true)).withIndex()) {
                 peer("sender", JSONObject().put("relay", relay))
                 var elapsed = 0L
-                Viewer(api, id) { elapsed }.use { viewer ->
+                val viewer = if (relayTest) Viewer(api, id) else Viewer(api, id) { elapsed }
+                viewer.use {
                     val frames = CountDownLatch(8)
                     step = "viewer relay=$relay"
                     runBlocking { viewer.start(egl.eglBaseContext) { frames.countDown() } }
                     step = "frames relay=$relay"
-                    check(frames.await(10, SECONDS))
+                    val received = frames.await(15, SECONDS)
+                    if (!received) {
+                        val debug = CompletableFuture<RTCStatsReport>()
+                        viewer.peer.pc.getStats { debug.complete(it) }
+                        val types = debug.get(3, SECONDS).statsMap.values.filter { it.type == "local-candidate" }
+                            .map { it.members["candidateType"].toString() }.distinct().joinToString(",")
+                        measurements += "pc=${viewer.peer.pc.connectionState()} ice=${viewer.peer.pc.iceConnectionState()} candidates=$types "
+                    }
+                    check(received)
                     check(viewer.watch())
                     val report = CompletableFuture<RTCStatsReport>()
                     viewer.peer.pc.getStats { report.complete(it) }
@@ -158,8 +188,27 @@ open class PairProbe : Instrumentation() {
                     val route = stats.getValue(pair.members["localCandidateId"].toString()).members["candidateType"]
                     check((route == "relay") == relay)
                     measurements += "received=$route "
-                    elapsed = 59 * 60_000L
-                    check(!viewer.watch())
+                    if (relayTest && index == 0) {
+                        val deadline = SystemClock.elapsedRealtime() + 45_000
+                        while (viewer.watch()) {
+                            check(SystemClock.elapsedRealtime() < deadline)
+                            Thread.sleep(1000)
+                        }
+                        measurements += "realRenewal=true "
+                    } else if (relayTest && index == 1) {
+                        peer("drop")
+                        val deadline = SystemClock.elapsedRealtime() + 25_000
+                        var lost = false
+                        while (!lost && SystemClock.elapsedRealtime() < deadline) {
+                            Thread.sleep(1000)
+                            lost = runCatching { viewer.watch() }.isFailure
+                        }
+                        check(lost)
+                        measurements += "transportLoss=true "
+                    } else if (!relayTest) {
+                        elapsed = 59 * 60_000L
+                        check(!viewer.watch())
+                    }
                 }
             }
         } finally {

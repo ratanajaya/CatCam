@@ -25,6 +25,7 @@ function Invoke-Check {
 # Never run a real cloud plan/apply or execute the VM startup script here.
 Push-Location $repo
 try {
+    Invoke-Check 'node' @('--test', 'tools/check-turn.test.mjs')
     Invoke-Check $BashPath @('-n', 'infra/turn.sh')
     Push-Location (Join-Path $repo 'backend')
     try {

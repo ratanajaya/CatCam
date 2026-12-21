@@ -13,7 +13,7 @@ import { mediaPeer } from "./media.ts";
 const exec = promisify(execFile);
 async function adb(...args: string[]) {
   try {
-    return (await exec("adb", args, { windowsHide: true, timeout: 60_000 })).stdout;
+    return (await exec("adb", args, { windowsHide: true, timeout: process.argv.includes("--relay") ? 180_000 : 60_000 })).stdout;
   } catch {
     throw new Error("ADB failed. Check the authorized Realme connection and platform-tools.");
   }
@@ -25,7 +25,9 @@ assert.equal((await phone("shell", "getprop", "ro.product.model")).trim(), "RMX3
 
 const hostedIndex = process.argv.indexOf("--hosted");
 const hosted = hostedIndex >= 0;
-const media = process.argv.includes("--media") ? await mediaPeer(!hosted) : undefined;
+const relayTest = process.argv.includes("--relay");
+assert(!relayTest || (hosted && process.argv.includes("--media")), "Relay checks require hosted media");
+const media = process.argv.includes("--media") ? await mediaPeer(!hosted, relayTest) : undefined;
 const remote = hosted ? await hostedFixture(process.argv[hostedIndex + 1]!) : undefined;
 const emulator = hosted ? undefined : await import("./emulators.ts");
 const { port, owner, post, close, disconnect, reconnect } = remote ?? await emulator!.setup(Date.now, media?.relay);
@@ -37,6 +39,13 @@ const beat = { action: "heartbeat", connectionId: randomUUID() };
 let stationId: string;
 let scope: Scope;
 let responder: Promise<void> | undefined;
+let pulse: ReturnType<typeof setInterval> | undefined;
+let pulseWork = Promise.resolve();
+function keepAlive(work: () => Promise<unknown>) {
+  clearInterval(pulse);
+  pulse = setInterval(() => { pulseWork = pulseWork.then(work).then(() => {}).catch(() => { clearInterval(pulse); }); }, 2500);
+}
+async function stopPulse() { clearInterval(pulse); await pulseWork; }
 const status = () => post(controller.token, { action: "status", stationId });
 const send = (message: object) => ({ action: "send", stationId: scope.stationId, message });
 
@@ -63,7 +72,25 @@ async function respond(live = false) {
   throw new Error("No status command");
 }
 
-const ice = (token: string) => post(token, { action: "ice", stationId: scope.stationId, sessionId: scope.sessionId });
+let renewalAt = Infinity;
+let previousIce: { username: string, expiry: number } | undefined;
+async function ice(token: string) {
+  const value = await post(token, { action: "ice", stationId: scope.stationId, sessionId: scope.sessionId });
+  if (relayTest) {
+    assert.equal(value.iceTransportPolicy, "relay");
+    assert(value.expiresAtMs - value.nowMs > 140_000 && value.expiresAtMs - value.nowMs <= 150_000);
+    const username = value.iceServers[0].username;
+    if (previousIce) {
+      assert.notEqual(username, previousIce.username, "Fresh credentials required");
+      assert(value.expiresAtMs >= previousIce.expiry, "Credential expiry cannot go backwards");
+    }
+    console.log({ credentialLifetimeMs: value.expiresAtMs - value.nowMs,
+      renewed: previousIce !== undefined, expiryAdvanceMs: previousIce ? value.expiresAtMs - previousIce.expiry : 0 });
+    previousIce = { username, expiry: value.expiresAtMs };
+    renewalAt = performance.now() + value.expiresAtMs - value.nowMs - 120_000;
+  }
+  return value;
+}
 let previousRecording: unknown;
 
 async function handle(path: string, input: Record<string, string | boolean>) {
@@ -72,6 +99,17 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       assert(remote, "Hosted identity tracking only");
       remote.track(String(input.uid));
       break;
+    case "/drop":
+      assert(relayTest && media);
+      await media.drop(); // Drop transport without sending a signaling hang-up.
+      if (stationId === scope.stationId) keepAlive(() => post(controller.token,
+        { action: "watch", stationId, sessionId: scope.sessionId }));
+      break;
+    case "/renewal":
+      assert(relayTest);
+      await post(controller.token, { action: "watch", stationId, sessionId: scope.sessionId });
+      if (performance.now() >= renewalAt) await media!.progress();
+      return { due: performance.now() >= renewalAt };
     case "/offline":
       await responder;
       await disconnect();
@@ -89,6 +127,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       assert(candidate.controllerId === input.controllerId && candidate.email === account.email);
       await post(station.token, { action: "decide", pendingId: candidate.pendingId, approve: true });
       await post(station.token, beat);
+      if (relayTest) keepAlive(() => post(station.token, beat));
       scope = { stationId: station.uid, controllerId: candidate.controllerId, sessionId: "" };
       responder = respond();
       responder.catch(() => {}); // Awaited by /revoke.
@@ -96,6 +135,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     }
     case "/revoke":
       await responder;
+      await stopPulse();
       await post(station.token, { action: "revoke", controllerId: scope.controllerId });
       break;
     case "/claim":
@@ -103,6 +143,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       remote?.track(stationId);
       return post(controller.token, { action: "claim", stationId, challenge: input.challenge }, 200, account.token);
     case "/open": {
+      await stopPulse();
       const online = await status();
       assert(online.online);
       const { sessionId } = await post(controller.token, { action: "open", stationId, connectionId: online.connectionId });
@@ -134,7 +175,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       const feed = await status();
       const ack = decodeMessage(JSON.parse(feed.response));
       assert(ack.type === "ack" && ack.snapshot.status.liveView && feed.answer);
-      await media!.sample(feed.answer);
+      await media!.sample(feed.answer, relayTest);
       if (media?.relay?.force) {
         await post(controller.token, { action: "hangup", stationId, sessionId: scope.sessionId });
       }
@@ -184,7 +225,7 @@ const fixture = createServer(async (req, res) => {
 const forwards: string[] = [];
 async function reverse(hostPort: number) {
   const port = String(hostPort);
-  await phone("reverse", "--no-rebind", "tcp:" + port, "tcp:" + hostPort);
+  await phone("reverse", "--no-rebind", "tcp:" + port, "tcp:" + port);
   forwards.push(port);
   return port;
 }
@@ -196,6 +237,7 @@ try {
   assert(address && typeof address !== "string");
   const args = ["-e", "fixture", await reverse(address.port)];
   if (hosted) args.push("-e", "hosted", "true");
+  if (relayTest) args.push("-e", "relay", "true");
   else args.push("-e", "api", await reverse(port), "-e", "auth", await reverse(9099));
   if (media) {
     if (media.port) await reverse(media.port);
@@ -211,12 +253,13 @@ try {
         throw new Error(result.match(/PairProbe failed[^\r\n]+/)?.[0] ?? "Instrumentation failed");
       }
       console.log(role + (hosted ? " hosted pairing, status, disconnect and revocation passed" : " pairing, status, endpoint outage and revocation passed"));
-      if (media) console.log(result.match(/PairProbe passed[ a-z=]*/)?.[0]);
+      if (media) console.log(result.match(/PairProbe passed[^\r\n]*/)?.[0]);
     } finally {
       await phone("shell", "am", "force-stop", pkg);
     }
   }
 } finally {
+  await stopPulse();
   fixture.close();
   fixture.closeAllConnections();
   await media?.close();

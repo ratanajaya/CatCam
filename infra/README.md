@@ -40,6 +40,10 @@ For an Indonesia Station, Jakarta (`asia-southeast2`, initially zone `asia-south
 
 ## Hosted acceptance and costs
 
+For the configured Realme/PC setup, `./tools/test-hosted-relay.ps1 -Run` from the root temporarily applies `force_relay=true` and `turn_ttl_seconds=150`, runs the isolated hosted relay fixture, then restores direct-first routing and one-hour credentials in a `finally` block. It accepts plans that update only the existing API revision; apply any reviewed VM changes separately first. It preserves app data, tracks exact test identities, restores Station permissions and records an ignored measurement window. `./tools/relay-traffic.ps1` reads Cloud Monitoring's VM sent/received byte counters for that window. Metrics may arrive late and include boundary/background traffic; zero points are not evidence of zero usage.
+
+Coturn's `bps-capacity` reserves `max-bps` for each allocation, rather than simply throttling aggregate traffic after allocation. The current 1,000,000 bytes/s per allocation and 16,000,000 bytes/s capacity cover the existing 16-allocation quota, including overlap during renewal and reconnects. The per-allocation ceiling is 8 Mbps per direction; total reservation capacity is 128 Mbps per direction. These are capacity limits, not cost estimates. Both clients bundle audio/video on one ICE transport. The local deployment check verifies that bandwidth reservations do not silently reduce the allocation quota. The port range and authentication remain independently bounded.
+
 Use independent test identities and the same HTTPS service for the PC and Realme. The local PC harness deliberately requires emulators. Adapt the peer's authentication and fixture setup for a hosted test before counting M3.5 or M3.6 as complete. Keep local scope and hosted evidence separate.
 
 - Start with normal ICE. Confirm a selected pair with no relay candidate. Measure time to first decoded media, RTT, video and audio bytes, drops and reconnect time. Keep a short Station recording running across a connection interruption and compare ID, clip and deadline.

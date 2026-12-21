@@ -55,6 +55,7 @@ private fun configuration(settings: JSONObject): PeerConnection.RTCConfiguration
     return PeerConnection.RTCConfiguration(ice).apply {
         enableIceGatheringOnAnyAddressPorts = true
         sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
         if (settings.getString("iceTransportPolicy") == "relay") {
             check(ice.isNotEmpty())
             iceTransportsType = PeerConnection.IceTransportsType.RELAY
