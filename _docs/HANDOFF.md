@@ -1,14 +1,14 @@
 # Cat Cam session handoff
 
-**Last completed work** — Planning documents only. No app, backend, infrastructure, enrollment or device test has been performed in this repository.
+**Completed** — M2.1–M2.5 on 20–21 December 2026. Station owns capture. Recording survives peer destruction and recreation, honors timers and safety limits, and splits on lens changes. Video Intercom plays remote video and audio, mixing only voice into the clip.
 
-**Next checkpoint** — [M1.1 in development milestones](MILESTONES.md). Start with a reproducible Windows ARM64 build for the two minimal Android apps. Read [the setup notes](TESTING.md) first. No phone, billing setup or factory reset is needed for M1.1.
+**Verification** — [M2 measurements](results/M2.md) and [commands](TESTING.md#repeating-the-m2-device-checks). Both debug apps launched separately on Realme C53 Android 15. Windows headless Chrome received VP8 and Opus and returned generated media. Both lens profiles, disconnects, timer, switching and caller mute passed. Temporary grants revoked, apps stopped, clips removed.
 
-**Known constraints** — Use Microsoft ARM64 JDK 21, the installed Android SDK and command-line Gradle. Keep the Oracle JDK installation unchanged. Use only the Realme C53 over ADB from M1.2 onward. Test the apps in separate runs before kiosk enrollment. Use the Windows PC as the other peer from M1.5. No second phone or Android emulator is required. The owner has verified individual tools only.
+**Outstanding** — Inspect the repeated rear switch FFmpeg timestamp warning on the next device run. Low space, high temperature and resource failures were simulated. Galaxy A26, two-phone operation, endurance, cloud and enrollment remain untested.
 
-**Evidence** — No build or hardware results yet. Check `git status --short --branch` and actual files before starting. Do not infer completion from a planned command or dependency table.
+**Next** — [M3.1](MILESTONES.md#m3-secure-internet-connectivity-through-google-cloud). Define shared versioned command and state fixtures with Kotlin and TypeScript tests. No billing setup is needed for the contract.
 
-**Coverage limits** — Label PC peer, Realme Station and Realme Controller results separately. Galaxy A26, Android 16, carrier data and a call between two Android phones remain unverified unless separately observed. These checks are optional throughout M1–M5.
+**Decisions** — See [shared capture](ARCHITECTURE.md#shared-capture). Keep the pinned WebRTC SDK and audio callback boundary during teardown. The Station links the media library in debug only until production session setup is available.
 
 ## Prompt for the next development session
 

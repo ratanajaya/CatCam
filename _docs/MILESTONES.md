@@ -24,12 +24,12 @@ No milestone requires a second handset, an emulator, mobile data or a timed endu
 
 **Start here.** No cloud project, factory reset or production pairing is required. Consult [setup and testing](TESTING.md). Use debug-only probes with observable results. Build only the modules needed now.
 
-- [ ] **M1.1 — Reproducible builds.** Add the Gradle Wrapper, pinned build configuration, ignore rules and two independent minimal Kotlin apps. Each displays its own name and runtime information. Verify JDK 21, build both APKs, run lint and baseline tests. Document the exact commands.
-- [ ] **M1.2 — Physical deployment.** Install the two distinct packages on the Realme C53. Launch each separately, verify package identity, ABI, OS and native WebRTC library loading. Stop the Controller before testing the Station. Record results without serials.
-- [ ] **M1.3 — Camera inventory.** Add a debug capability report and working preview. Enumerate both lenses, supported outputs, controls and codecs. Test switching, permission denial and release after closing preview. Save a sanitized device profile.
-- [ ] **M1.4 — Local media baseline.** Capture a short hardware-encoded H.264 and AAC clip in private storage. Start at front 720p and test rear 1080p if available. Verify playback, audio sync, clean stop and a second recording. Report actual codec and frame rate.
-- [ ] **M1.5 — Live media baseline.** Connect the Realme Station to a headless WebRTC receiver on the Windows PC with explicit debug-only signaling. Verify decoded video, received audio, startup delay, teardown, reconnect and release of capture resources. Keep test signaling out of release builds.
-- [ ] **M1.6 — Simultaneous capture.** Start and stop Local Recording while the PC receives Live View from the Realme. Confirm frames keep arriving, play the local file, check audio sync and record actual frame rate. Test both lenses and document any fallback profile.
+- [x] **M1.1 — Reproducible builds.** Add the Gradle Wrapper, pinned build configuration, ignore rules and two independent minimal Kotlin apps. Each displays its own name and runtime information. Verify JDK 21, build both APKs, run lint and baseline tests. Document the exact commands.
+- [x] **M1.2 — Physical deployment.** Install the two distinct packages on the Realme C53. Launch each separately, verify package identity, ABI, OS and native WebRTC library loading. Stop the Controller before testing the Station. Record results without serials.
+- [x] **M1.3 — Camera inventory.** Add a debug capability report and working preview. Enumerate both lenses, supported outputs, controls and codecs. Test switching, permission denial and release after closing preview. Save a sanitized device profile.
+- [x] **M1.4 — Local media baseline.** Capture a short hardware-encoded H.264 and AAC clip in private storage. Start at front 720p and test rear 1080p if available. Verify playback, audio sync, clean stop and a second recording. Report actual codec and frame rate.
+- [x] **M1.5 — Live media baseline.** Connect the Realme Station to a headless WebRTC receiver on the Windows PC with explicit debug-only signaling. Verify decoded video, received audio, startup delay, teardown, reconnect and release of capture resources. Keep test signaling out of release builds.
+- [x] **M1.6 — Simultaneous capture.** Start and stop Local Recording while the PC receives Live View from the Realme. Confirm frames keep arriving, play the local file, check audio sync and record actual frame rate. Test both lenses and document any fallback profile.
 
 **Exit M1.** Both apps build and launch separately on the Realme. A short report identifies a working simultaneous profile, limitations and the media approach worth continuing. Keep useful diagnostics in debug sources. No paid infrastructure is needed.
 
@@ -37,11 +37,11 @@ No milestone requires a second handset, an emulator, mobile data or a timed endu
 
 **Requires M1 evidence.** Follow the [shared capture design](ARCHITECTURE.md). Promote only proven code from the probes.
 
-- [ ] **M2.1 — Capture ownership.** Move camera and microphone ownership into the Station media module. Test idle, preview, live, record and combined transitions, including failure to acquire a source. Verify the last consumer releases each resource.
-- [ ] **M2.2 — Independent recording.** Implement recording IDs, clip finalization and manual stop. Disconnect and recreate the entire peer session while recording. Play back the result to prove local audio and video survived.
-- [ ] **M2.3 — Timers and safety.** Implement the agreed durations, custom deadline and storage and thermal stops. Test expiry without a connected Controller, simulated warnings, failed writes and duplicate commands. Preserve completed files.
-- [ ] **M2.4 — Lens switching.** Finalize the old clip and open the next under the same timer. Test both directions and failure to open the new lens. Report the true recording state and verify both files.
-- [ ] **M2.5 — Video Intercom media.** Send a known audio and video sample from the PC. Add remote playback and mix the caller's voice once into the Station recording. Test remote mute, call teardown and reconnection, and verify the recording continues after the call. Exclude Controller video from the file.
+- [x] **M2.1 — Capture ownership.** Move camera and microphone ownership into the Station media module. Test idle, preview, live, record and combined transitions, including failure to acquire a source. Verify the last consumer releases each resource.
+- [x] **M2.2 — Independent recording.** Implement recording IDs, clip finalization and manual stop. Disconnect and recreate the entire peer session while recording. Play back the result to prove local audio and video survived.
+- [x] **M2.3 — Timers and safety.** Implement the agreed durations, custom deadline and storage and thermal stops. Test expiry without a connected Controller, simulated warnings, failed writes and duplicate commands. Preserve completed files.
+- [x] **M2.4 — Lens switching.** Finalize the old clip and open the next under the same timer. Test both directions and failure to open the new lens. Report the true recording state and verify both files.
+- [x] **M2.5 — Video Intercom media.** Send a known audio and video sample from the PC. Add remote playback and mix the caller's voice once into the Station recording. Test remote mute, call teardown and reconnection, and verify the recording continues after the call. Exclude Controller video from the file.
 
 **Exit M2.** The Realme Station and PC peer demonstrate the Station media lifecycle without production networking. Confirm the library choice or revise it using the evidence. Remove duplicate experimental capture paths.
 

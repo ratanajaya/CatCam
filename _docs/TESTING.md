@@ -1,6 +1,6 @@
 # Development setup and verification
 
-The owner verified the individual installations. APK builds, deployment and media behavior on the Realme C53 still need proof. Use [development milestones](MILESTONES.md) for the order of work.
+See [M1](results/M1.md) for the baseline and [M2](results/M2.md) for the current media engine. Use [development milestones](MILESTONES.md) for the order of work.
 
 ## Windows 11 ARM64
 
@@ -18,7 +18,7 @@ Use the supplied Microsoft OpenJDK 21 at `C:\Users\fakew\AppData\Local\Android\j
 | Command-line Tools | 22.0 |
 | Other tools | Git, VS Code, Node.js 24 and npm |
 
-**Candidate build versions.** Pin the Gradle Wrapper to 9.6.0 and use [Android Gradle Plugin 9.4.0](https://developer.android.com/build/releases/agp-9-4-0-release-notes), Build Tools 36.0.0 and compile SDK 37. Start with [built-in Kotlin](https://developer.android.com/build/migrate-to-built-in-kotlin) and a matching Compose compiler plugin. Check the resolved Kotlin version against the [compatibility table](https://kotlinlang.org/docs/gradle-configure-project.html) before pinning. Confirm SDK licenses, wrapper and Maven downloads. No Android Studio or emulator is planned. [Gradle's compatibility table](https://docs.gradle.org/current/userguide/compatibility.html) covers the JVM and host OS. Verify AAPT2, D8, R8 and any native tools on the actual ARM64 machine.
+**Build versions.** The wrapper pins Gradle 9.6.0. [Android Gradle Plugin 9.4.0](https://developer.android.com/build/releases/agp-9-4-0-release-notes) uses Build Tools 36.0.0 and SDK 37.0. The Compose compiler plugin selects Kotlin 2.5.0 with [built-in Kotlin](https://developer.android.com/build/migrate-to-built-in-kotlin), matching the [compatibility table](https://kotlinlang.org/docs/gradle-configure-project.html). Compose BOM 2026.09.00 targets the installed SDK. Both apps target API 37 and use API 29 as the development minimum for hardware codec queries.
 
 ### Owner setup and device checks
 
@@ -39,18 +39,111 @@ adb devices -l
 
 For wireless debugging, use the pairing endpoint and code shown on the device with `adb pair`. Use the separate debugging endpoint for `adb connect` if discovery fails. Select the device explicitly with `adb -s <serial>` for installs and diagnostics. Grant permissions on the correct phone. Test denial and recovery too.
 
-### Proposed repeatable checks
+### Repeatable build checks
 
-These commands apply after the Android project and its wrapper exist at `android/`. Keep the commands aligned with the actual module names as the project takes shape.
+From the repository root, set the environment above in the same PowerShell session. The first run downloads the checksum-pinned Gradle distribution and Maven dependencies.
 
 ```powershell
 Set-Location android
 .\gradlew.bat --version
 .\gradlew.bat :station:assembleDebug :controller:assembleDebug
 .\gradlew.bat testDebugUnitTest lintDebug
+.\gradlew.bat :station:assembleRelease :controller:assembleRelease
 ```
 
 Check each exit code. M1.1 ends with PC checks. Run the device checks from M1.2 onward. When the backend exists, run the checked-in clean install, type check, build and test scripts from `backend/`. Add their exact commands here when implemented. Exercise Firebase rules with test identities before deploying them. Validate cloud configuration without applying changes during routine local tests.
+
+### Repeating the M1 device checks
+
+Run from the repository root in PowerShell 7.4+ with the Android environment above. Use a connected, unlocked C53 in a private test area, with the other role stopped. Each probe opens a temporary foreground activity on the phone. No PC camera, microphone, desktop input or existing browser profile is used. Select the serial locally without saving it in the repo.
+
+```powershell
+$phone = Read-Host 'Realme ADB serial'
+if ((adb -s $phone shell getprop ro.product.model) -ne 'RMX3760') { throw 'Wrong handset' }
+$pkg = 'com.catcam.station'
+$runner = 'com.catcam.station/.MediaProbe'
+adb -s $phone shell am force-stop $pkg
+foreach ($role in 'controller','station') {
+    $apk = "android/$role/build/outputs/apk/debug/$role-debug.apk"
+    & "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" verify $apk
+    & "$env:ANDROID_HOME\build-tools\36.0.0\zipalign.exe" -c -P 16 4 $apk
+    adb -s $phone install -r $apk
+    adb -s $phone shell am start -W -n "com.catcam.$role/com.catcam.shared.RuntimeActivity"
+    $appPid = adb -s $phone shell pidof "com.catcam.$role"
+    adb -s $phone logcat -d --pid=$appPid -s CatCam:I
+    adb -s $phone shell am force-stop "com.catcam.$role"
+}
+adb -s $phone shell pm revoke $pkg android.permission.CAMERA
+adb -s $phone shell am instrument -w -e mode preview $runner
+adb -s $phone shell pm grant $pkg android.permission.CAMERA
+adb -s $phone shell am instrument -w -e mode preview $runner
+adb -s $phone shell pm revoke $pkg android.permission.RECORD_AUDIO
+adb -s $phone shell am instrument -w -e mode record -e lens FRONT $runner
+adb -s $phone shell pm grant $pkg android.permission.RECORD_AUDIO
+foreach ($lens in 'FRONT','REAR') {
+    adb -s $phone shell am instrument -w -e mode record -e lens $lens $runner
+    ./tools/check-clip.ps1 -Serial $phone
+}
+```
+
+Expect both names, package IDs, Android version and ABI, plus a WebRTC initialization log for each role. The revoked runs should report camera or microphone denial before capture. The granted preview should report inventory and three closures. Recording should report finalization, closure and playback completion. Read instrumentation output even when ADB exits successfully. The clip checker requires FFmpeg and ffprobe on PATH. It decodes the MP4, flags timeline offsets above 100 ms at start or 150 ms at end, and removes both temporary copies. These thresholds catch regressions such as the initial microphone startup gap.
+
+Use Node 24 and Chrome on the same trusted LAN as the Realme. Set `CHROME_PATH` if Chrome is outside its default Program Files location. The debug receiver uses CDP on a fresh headless browser. It exchanges SDP over a temporary loopback ADB reverse and measures direct WebRTC media. No external signaling service is involved.
+
+```powershell
+node --test tools/webrtc-peer/receiver.test.mjs
+node tools/webrtc-peer/run.mjs $phone FRONT live
+node tools/webrtc-peer/run.mjs $phone FRONT live
+foreach ($lens in 'FRONT','REAR') {
+    node tools/webrtc-peer/run.mjs $phone $lens combined
+    ./tools/check-clip.ps1 -Serial $phone
+}
+adb -s $phone shell dumpsys media.camera | Select-String 'Active Camera Clients'
+adb -s $phone shell am force-stop $pkg
+adb -s $phone shell pm revoke $pkg android.permission.CAMERA
+adb -s $phone shell pm revoke $pkg android.permission.RECORD_AUDIO
+```
+
+The two live runs test teardown and reconnection. Combined mode samples first media, just before recording, twice during the clip, immediately after stop and again after 1.5 seconds. Expect increasing frame and audio sample counters, nonzero final energy, camera closure and successful playback. If interrupted, remove only the test file with `adb -s $phone shell run-as com.catcam.station rm -f cache/probe.mp4`. Keep raw ADB and SDP output private.
+
+### Repeating the M2 device checks
+
+Use the same environment, APK installation, serial and package variables as for M1. Run from the repository root. Keep the phone unlocked in a private test area. Intercom routes the caller to the Realme speaker and generates two short 997 Hz tones. The PC remains muted. The Android probes finish each recording in private cache and play it on the phone. Run the checker immediately after each successful probe to inspect and remove that test file.
+
+```powershell
+adb -s $phone shell am force-stop com.catcam.controller
+adb -s $phone shell pm grant $pkg android.permission.CAMERA
+adb -s $phone shell pm grant $pkg android.permission.RECORD_AUDIO
+try {
+    adb -s $phone shell am instrument -w -e mode timer -e lens FRONT $runner
+    ./tools/check-clip.ps1 -Serial $phone
+    adb -s $phone shell am instrument -w -e mode switch -e lens FRONT $runner
+    foreach ($name in 'switch0','switch1','switch2') {
+        ./tools/check-clip.ps1 -Serial $phone -Name $name
+    }
+    foreach ($lens in 'FRONT','REAR') {
+        node tools/webrtc-peer/run.mjs $phone $lens reconnect
+        if ($LASTEXITCODE) { throw 'Reconnect failed' }
+        ./tools/check-clip.ps1 -Serial $phone
+        node tools/webrtc-peer/run.mjs $phone $lens intercom
+        if ($LASTEXITCODE) { throw 'Intercom failed' }
+        ./tools/check-clip.ps1 -Serial $phone -Intercom
+    }
+} finally {
+    adb -s $phone shell am force-stop $pkg
+    adb -s $phone shell pm revoke $pkg android.permission.CAMERA
+    adb -s $phone shell pm revoke $pkg android.permission.RECORD_AUDIO
+}
+```
+
+| Mode | Expected result |
+| --- | --- |
+| timer | A custom four-second deadline expires with no call or preview. The file excludes startup time. |
+| switch | Front → rear → front produces three separately playable files with one ID and deadline. The probe reports switch duration through encoder readiness. |
+| reconnect | Two new Android and PC peer connections within one recording. Both hang-ups leave camera frames and microphone samples arriving. |
+| intercom | Caller video renders on the Realme. Remote playout becomes quiet during mute and resumes. After teardown, recording continues for two seconds. The checker detects both tone intervals and rejects caller test frames in the MP4. |
+
+The module tests run with `testDebugUnitTest`. They simulate camera and microphone failures, failed lens changes, duplicate commands, failed writes, timer expiry across switching, low storage, thermal warnings, audio timing and single-copy mixing. Do not fill storage or heat the device to exercise these paths.
 
 ## Testing with one phone
 

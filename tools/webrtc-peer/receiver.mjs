@@ -1,0 +1,91 @@
+export function checkProgress(stats, previous) {
+    if (stats.state !== 'connected' || !(stats.frames > (previous?.frames ?? 0)) ||
+        !(stats.samples > (previous?.samples ?? 0))) throw Error('No media progress')
+}
+
+// Executed in a fresh, muted, headless Chrome tab. Never request local devices.
+export async function answer(offer, intercom) {
+    const pc = new RTCPeerConnection({ iceServers: [] })
+    let audio, timer, outbound
+    window.endCall = () => {
+        clearInterval(timer)
+        outbound?.getTracks().forEach(track => track.stop())
+        audio?.close()
+        pc.close()
+        video.srcObject = null
+        video.remove()
+    }
+    const video = document.createElement('video')
+    // The Chrome process is muted. Keep the element playing audio for WebRTC stats.
+    document.body.appendChild(video)
+    pc.ontrack = ({ streams }) => {
+        video.srcObject = streams[0]
+        video.play()
+    }
+    await pc.setRemoteDescription({ type: 'offer', sdp: offer })
+    if (intercom) {
+        const canvas = document.createElement('canvas')
+        canvas.width = 320
+        canvas.height = 180
+        const context = canvas.getContext('2d')
+        let x = 0
+        timer = setInterval(() => {
+            context.fillStyle = '#ff00ff'
+            context.fillRect(0, 0, 320, 180)
+            context.fillStyle = '#00ffff'
+            context.fillRect(x++ % 300, 0, 20, 180)
+        }, 100)
+        outbound = canvas.captureStream(10)
+        audio = new AudioContext({ sampleRate: 48000 })
+        await audio.resume()
+        const tone = audio.createOscillator()
+        tone.frequency.value = 997
+        const gain = audio.createGain()
+        gain.gain.value = 0.08
+        const destination = audio.createMediaStreamDestination()
+        tone.connect(gain).connect(destination)
+        tone.start()
+        const voice = destination.stream.getAudioTracks()[0]
+        window.muteCaller = muted => { voice.enabled = !muted }
+        outbound.addTrack(voice)
+        for (const track of outbound.getTracks()) pc.addTrack(track, outbound)
+    }
+    await pc.setLocalDescription(await pc.createAnswer())
+    if (pc.iceGatheringState !== 'complete') {
+        await new Promise(resolve => {
+            pc.onicegatheringstatechange = () => {
+                if (pc.iceGatheringState === 'complete') resolve()
+            }
+        })
+    }
+
+    window.sample = async () => {
+        const stats = await pc.getStats()
+        const result = { state: pc.connectionState }
+        for (const s of stats.values()) {
+            if (s.type === 'transport') {
+                const pair = stats.get(s.selectedCandidatePairId)
+                if (pair) {
+                    result.route = [pair.localCandidateId, pair.remoteCandidateId]
+                        .map(id => stats.get(id)?.candidateType).join('/')
+                    result.rttMs = pair.currentRoundTripTime * 1000
+                }
+            }
+            if (s.type !== 'inbound-rtp') continue
+            if (s.kind === 'video') {
+                result.video = stats.get(s.codecId)?.mimeType
+                result.frames = s.framesDecoded
+                result.dropped = s.framesDropped
+                result.size = [s.frameWidth, s.frameHeight]
+                result.videoBytes = s.bytesReceived
+            } else {
+                result.audio = stats.get(s.codecId)?.mimeType
+                result.samples = s.totalSamplesReceived
+                result.energy = s.totalAudioEnergy
+                result.audioBytes = s.bytesReceived
+            }
+        }
+        return result
+    }
+    return pc.localDescription.sdp
+}
