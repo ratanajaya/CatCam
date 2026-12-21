@@ -2,9 +2,9 @@
 
 Monitor the cats privately from a Samsung Galaxy A26 running Android 16. A plugged-in, wall-mounted Realme C53 running Android 15 should operate unattended on home Wi-Fi with minimal heat and reliable, high-quality video.
 
-**Start a development session** by reading [the handoff](HANDOFF.md) and the next unchecked checkpoint in [development milestones](MILESTONES.md). Work on one checkpoint at a time. Each must leave a usable, verified baseline. The planning documents can be read without the original chat.
+**Start a development session** by reading [the handoff](HANDOFF.md) and the current [milestone](MILESTONES.md). Finish the remaining implementation and test fixtures for the whole milestone before running its integrated verification pass. If work spans sessions, resume where the handoff leaves off.
 
-**Only the Realme C53 is required for development.** Build both APKs on the Windows PC. Test each app separately on the Realme before kiosk enrollment, and use the PC as a WebRTC test peer for calls. The Galaxy A26 remains the intended Controller. Its availability never blocks a checkpoint.
+**Only the Realme C53 is required for development.** Build both APKs on the Windows PC. Test each app separately on the Realme before kiosk enrollment, and use the PC as a WebRTC test peer for calls. Reserve the Galaxy A26 for final validation after all Realme and PC work.
 
 | Document | When to read it |
 | --- | --- |

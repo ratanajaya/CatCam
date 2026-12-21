@@ -2,6 +2,15 @@
 
 See [M1](results/M1.md) for the baseline and [M2](results/M2.md) for the current media engine. Use [development milestones](MILESTONES.md) for the order of work.
 
+## Milestone verification
+
+Write scenarios and fixtures during implementation. Run them together once the milestone is feature-complete. The commands below are a reference. Select the checks needed for the delivery and skip duplicate setup, builds and scenarios already covered by the combined run.
+
+1. Build both Android apps, run unit tests and lint, and verify release packaging in one Gradle invocation. Group applicable backend, contract and PC checks by toolchain. Reuse dependencies when the lockfile and environment are unchanged.
+2. For M4, extend the existing `test:controls` fixture so scenarios can run together or by role and scenario. Install each APK once per build. Group Station scenarios together, then switch to the Controller. Reuse the local emulators and headless peer where compatible. Isolate test identities, failure cases and cleanup. Include affected Live View and recording regressions in these flows.
+3. For M5, use the signed Station build and paired PC for the deployment and recovery scenarios. Preserve the M4 Controller evidence. Check backups, signing and administrator recovery before any reset or lockdown.
+4. Collect independent failures in the same pass where safe. After a fix, rebuild changed artifacts and rerun the failed scenario and affected regressions. Repeat the full pass only when a shared change invalidates the wider evidence. Keep verbose logs local and summarize results once.
+
 ## Windows 11 ARM64
 
 For local deployment preparation, run `./tools/check-deployment.ps1 -WithFirebase` from the root in a fresh PowerShell using the default Java 26. This runs backend checks, Firebase emulator regression, VM bootstrap syntax and mocked Terraform plans. It does not deploy resources or touch a phone. See [deployment tooling results](results/M3-preparation.md) and [tool prerequisites](../infra/README.md#local-checks). Use JDK 21 separately for the Android commands below.
@@ -82,7 +91,7 @@ Check each exit code. Both languages read [the same fixtures](../contracts/fixtu
 
 ### Authorization, pairing and reachability
 
-Run the [contract checks](#session-contract-checks) first. Install both debug APKs and run the M1 launch loop below through the end of the role loop. Keep camera and microphone permissions denied. Use one authorized Realme C53 and keep it on the same Wi-Fi as the PC. No screen, input, router or network settings need to change on the PC.
+For a standalone authorization run, use the [contract checks](#session-contract-checks) and the M1 installation and launch loop below. During milestone verification, reuse those results and installed APKs. Keep camera and microphone permissions denied for the denial scenarios. Use one authorized Realme C53 on the same Wi-Fi as the PC. No screen, input, router or network settings need to change on the PC.
 
 Run the following in a **fresh** PowerShell from the repository root. Use the PC's Java 26 for Firebase CLI 16.0.1. Keep JDK 21 for Gradle. The first emulator run downloads its database jar. Tests use a throwaway project, two loopback emulators and a temporary service process.
 
@@ -99,7 +108,7 @@ Check both exit codes. `test:firebase` drives the HTTP service and tries direct 
 
 ### Local WebRTC and TURN
 
-First run the [authorization checks](#authorization-pairing-and-reachability), including `npm run test:phone` with both permissions denied. Start in the repository root using the Firebase CLI shell, with platform-tools and Go on PATH. The verified portable Windows ARM64 Go 1.27.5 toolchain was unpacked into ignored `build/go`. The relay uses the locked Pion dependencies in `tools/turn-peer`. It binds TCP only on PC loopback and restricts relay peers to loopback. The PC and Realme need a shared LAN for the direct test. Keep the Realme unlocked in a private area. The Controller receives a generated test pattern and tone. The Station opens the front camera and microphone and makes a temporary recording in its private cache. Chrome runs muted and headless.
+Cover the [authorization checks](#authorization-pairing-and-reachability) once per applicable verification pass. Use `npm run test:phone` with both permissions denied if the combined suite does not cover those cases. Start in the repository root using the Firebase CLI shell, with platform-tools and Go on PATH. The verified portable Windows ARM64 Go 1.27.5 toolchain was unpacked into ignored `build/go`. The relay uses the locked Pion dependencies in `tools/turn-peer`. It binds TCP only on PC loopback and restricts relay peers to loopback. The PC and Realme need a shared LAN for the direct test. Keep the Realme unlocked in a private area. The Controller receives a generated test pattern and tone. The Station opens the front camera and microphone and makes a temporary recording in its private cache. Chrome runs muted and headless.
 
 ```powershell
 $env:Path = "$PWD\build\go\bin;$env:Path"
@@ -257,7 +266,7 @@ Use the Windows PC and Realme C53 throughout development. The Galaxy A26 remains
 
 ## Media validation
 
-Use the Realme as the Station and the PC peer as the remote endpoint. Keep the report focused on the active checkpoint.
+Use the Realme as the Station and the PC peer as the remote endpoint. Include the relevant measurements in the milestone report.
 
 | Test | Evidence to collect | Decision if it fails |
 | --- | --- | --- |
@@ -308,4 +317,4 @@ Test remote capture with a dimmed display and with the screen off. Test network 
 
 ## Recording results
 
-Create a short Markdown report under `_docs/results/` when a real test is run. Include the checkpoint, revision, reproducible steps, expected outcome, measurements, pass or fail, limitations and the chosen next action. Link the report from [the handoff](HANDOFF.md). Keep raw recordings, device identifiers, local keys and verbose logs outside Git.
+Maintain one short Markdown report per milestone under `_docs/results/`. Include the revision, reproducible steps, expected outcome, measurements, failures, targeted reruns, coverage gaps and next action. Link the report from [the handoff](HANDOFF.md). Keep raw recordings, device identifiers, local keys and verbose logs outside Git.

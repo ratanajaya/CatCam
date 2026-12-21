@@ -1,24 +1,22 @@
 # Cat Cam development milestones
 
-The five milestones are ordered by dependency. **Each checkbox is a separate stopping point.** A short session can finish just one. Read [HANDOFF.md](HANDOFF.md) first, then the relevant section below. Product behavior is in [REQUIREMENTS.md](REQUIREMENTS.md).
+**Two deliveries remain.** Finish the apps in M4, then deploy and prove unattended operation in M5. Each has one implementation phase and one integrated verification pass. Earlier checkboxes record completed work. The feature numbers below preserve references to the previous plan.
+
+Read [HANDOFF.md](HANDOFF.md) first. Use [REQUIREMENTS.md](REQUIREMENTS.md) for product behavior and [TESTING.md](TESTING.md#milestone-verification) for verification.
 
 ## Available hardware
 
-Only the Realme C53 is required. M1.1 runs on the Windows PC alone. From M1.2, run each app separately on the Realme. From M1.5, use a headless PC peer for the opposite end of calls. Complete Controller device checks before kiosk provisioning. See [testing with one phone](TESTING.md#testing-with-one-phone).
+Use the Realme C53 and a headless Windows PC peer. Complete both Android role checks before kiosk provisioning. Reserve the Galaxy A26 running Android 16 for final validation after all Realme and PC work. No milestone requires a second handset, an emulator, mobile data or a timed endurance run. Record untested hardware and networks as unverified.
 
-No milestone requires a second handset, an emulator, mobile data or a timed endurance run. Keep the production target of a Galaxy A26 running Android 16. Record its coverage as unverified, never as a pass inferred from the PC or Realme.
+## Delivery workflow
 
-## Rules for every checkpoint
+1. Inspect Git status and the current implementation. Preserve unrelated work. Plan the full milestone across the apps, services, fixtures and documentation.
+2. Implement all remaining features together. Write success, failure and regression tests as you go. Defer running builds, lint, tests and device checks until the complete milestone is ready. Continue through the feature list without pausing for individual acceptance runs or handoffs.
+3. Run the milestone’s integrated verification pass. Combine overlapping scenarios and reuse the same build and setup. After fixes, rerun failed and affected checks only. Keep device safety prerequisites in their required order.
+4. Review the diff and new files. Remove temporary code, unused dependencies, bypasses, credentials and generated output. Keep test tools out of release apps. Leave no placeholder controls or broken routes.
+5. Mark the milestone complete only when its exit criteria pass. Update the results, affected docs and [handoff](HANDOFF.md) together. If commits are authorized, commit the delivery and check the working tree.
 
-1. Inspect Git status and the current implementation. Preserve unrelated work. Choose the first unchecked item whose prerequisites are verified. If it is too large, split it into smaller testable steps here before changing code.
-2. Deliver one working capability. Keep earlier features usable. Add the tests that prove the behavior, including its failure path. Keep experimental tools in debug or test sources and remove abandoned alternatives.
-3. Run [the applicable build, lint and test checks](TESTING.md) and the checkpoint's acceptance check. Build both Android apps once they exist. Retest affected earlier behavior. Never record an unrun test as passing.
-4. Review the diff and all new files. Remove temporary code, unused dependencies, hidden bypasses, dead flags, generated output, private data and credentials from the proposed change. Keep necessary wrappers, manifests and lockfiles reproducible. No placeholder buttons, broken routes or empty modules for later work.
-5. Update the checkbox, affected docs and [HANDOFF.md](HANDOFF.md) together. Leave one reviewable change that can be committed independently. If commits are authorized, keep checkpoint commits separate and check the final working tree. Otherwise leave only intended changes and identify them in the handoff.
-
-**If blocked or low on context**, stop adding scope. Finish a smaller tested piece or undo only your own incomplete edits back to the last usable state. Preserve confirmed findings. Leave the unverified step unchecked and record the exact blocker, tests still needed and next action. A successful build alone cannot close a device test.
-
-**Milestone exit rule.** All its checkpoints and the exit check must pass before moving to the next milestone. A documented failed experiment is useful evidence, but does not authorize building later features on an unverified assumption. Resolve the issue or agree on a revised target. Leave no broken builds or cleanup backlog for the next session.
+**If interrupted or blocked**, preserve work and record what is implemented, what remains and which checks are pending. Continue independent work where possible. Resume the same delivery without creating smaller milestones or repeating valid checks. Never mark unrun tests as passed.
 
 ## M1. Prove the toolchain and Realme C53 hardware
 
@@ -68,24 +66,44 @@ No milestone requires a second handset, an emulator, mobile data or a timed endu
 
 ## M4. Complete the two apps
 
-**Requires M3.** Each step adds a complete interaction to the functioning apps. Keep unavailable actions hidden or clearly explained. Use the Realme as Station with scripted PC commands, then run Cat Cam Controller on the Realme against a PC Station fixture to verify the Android UI. Cover only the interactions relevant to each checkpoint.
+**Requires M3.** The first two features are already verified. Include them in the integrated workflows where they interact with new features.
 
 - [x] **M4.1 — Live View.** Add quality, audio and camera controls with status and retry behavior. Verify supported settings, rejected changes and continued local file quality. [Realme and PC results](results/M4.md)
 - [x] **M4.2 — Recording controls.** Expose start, stop, timer, lens switching, space and safety feedback. Verify one user action creates one recording and reconnect displays the correct deadline and clips. [Realme and PC results](results/M4.md#m42-recording-controls)
-- [ ] **M4.3 — Recording library.** Browse and preview Station files remotely. Verify interrupted previews, empty storage and access denial. Confirm playback creates no cloud archive.
-- [ ] **M4.4 — Downloads and deletion.** Add manual resumable transfer, integrity checks and confirmed deletion. Test interruption, insufficient space and repeat requests. Verify playback on the Controller and preservation of unrelated files.
-- [ ] **M4.5 — Video Intercom.** Start an authorized call without local acceptance, display the caller full screen and restore monitoring on hang-up or loss. Verify recording behavior. Test voice-only and push-to-talk where feasible and document any limitation.
-- [ ] **M4.6 — Remote Management.** Add supported camera, torch, microphone, speaker, display and recording settings. Verify capability checks by lens and denied permissions.
-- [ ] **M4.7 — Health and diagnostics.** Show last contact, battery, thermal state, storage and connectivity. Test sanitized logs, recoverable service failures, remote restart where permitted and truthful offline status.
 
-**Exit M4.** Cover pairing, a recorded call, camera switching, network loss, reconnect, download and deletion across the two separate role tests. Verify release packaging, retire temporary user interfaces and save Controller results before locking down the Realme. Remove test grants and the Controller app from the Station before enrollment.
+- [ ] **M4 delivery — Finish both apps and verify them together.**
+
+### Implementation scope
+
+| Area | Complete before testing |
+| --- | --- |
+| Recording library and file management (M4.3–M4.4) | Browse and preview finalized private Station clips remotely. Support manual resumable downloads, integrity checks, Controller playback and confirmed deletion of the selected file. Keep recordings out of cloud storage. |
+| Video Intercom (M4.5) | Start authorized calls without local acceptance, display the caller full screen, play audio and restore monitoring on hang-up or loss. Preserve active recording and mix both voices once. Evaluate voice-only and push-to-talk where feasible. |
+| Remote Management (M4.6) | Expose supported camera, zoom, focus, exposure, torch, microphone, speaker, display and recording settings. Respect lens capabilities and permissions. Hide or explain unavailable actions. |
+| Health and diagnostics (M4.7) | Show last contact, battery, thermal state, storage, connectivity and accurate offline status. Provide sanitized logs, recovery from service failures and remote restart where Android permits. |
+| Integration | Complete both Android interfaces, shared contracts, any required service changes and the headless PC fixtures. Retire temporary user interfaces. |
+
+### Integrated verification and exit
+
+Use one build of both apps and group the following scenarios by [Realme role](TESTING.md#testing-with-one-phone). Run Station scenarios against the PC Controller first, then exercise the Android Controller against the PC Station.
+
+- Pair, open Live View, change settings, start a timed recording, switch lenses and place an Intercom call. Check both voices, Station-only video, mute, normal hang-up, connection loss, restored monitoring and recording continuity. Document optional call-mode limitations.
+- Reconnect, check the deadline and clips, preview, interrupt and resume a download, verify integrity and playback, then confirm deletion. Cover an empty library, interrupted preview, insufficient space, repeated requests and access denial. Confirm unrelated files survive and no cloud archive is created.
+- Compare supported and unsupported settings by lens, deny permissions, interrupt connectivity and simulate service failures. Check health and last-contact accuracy, sanitized logs and permitted recovery actions.
+- Verify release packaging and save both role results. Restore temporary grants and remove test data. Preserve wanted data and remove the Controller app from the Realme before enrollment.
 
 ## M5. Deploy and prove unattended operation
 
-**Requires M4.** Back up wanted data before enrollment. Reserve any necessary reset for the confirmed Realme C53. Never provision the everyday Controller as Device Owner.
+**Requires verified M4.** Use the Realme as Station and the paired PC as Controller. Never provision the everyday Controller as Device Owner.
 
-- [ ] **M5.1 — Dedicated Station.** Test eligible ADB enrollment before reset-based provisioning. Configure Device Owner, a dedicated Home activity, kiosk mode and administrator exit. Pair the PC through the normal flow after any reset. Verify authorized recovery and release signing before locking down access.
-- [ ] **M5.2 — Idle and restart recovery.** Compare screen-off and dimmed operation. Test process death, network loss, force-stop and device restart separately. Use the paired PC to request Live View after reboot without touching the Station. Document any unavoidable Android restriction.
-- [ ] **M5.3 — Release and recovery guide.** Verify signed upgrades, preserved pairing and recordings, replacement of a Controller identity using a fresh PC test identity, key backup, rollback and service shutdown. Disable development access and remove diagnostic exports. Run the final regression checks.
+- [ ] **M5 delivery — Deploy the signed Station release and verify unattended recovery.**
 
-**Exit M5.** The mounted Realme runs the Station release unattended and serves a fresh Live View request from the paired PC after reboot. Revoke temporary PC access after testing. Leave the operating guide ready for the owner to pair the intended Controller. Report unverified target hardware separately. Keep release artifacts, private logs and credentials outside source control.
+### Implementation scope
+
+Prepare Device Owner enrollment, a dedicated Home activity, kiosk mode, administrator PIN exit and physical recovery (M5.1). Complete idle display behavior, reconnect and restart handling (M5.2). Prepare signed upgrades, signing-key backup, rollback, Controller replacement, service shutdown and the operating guide (M5.3). Finish the release and recovery tooling before the deployment run.
+
+### Integrated verification and exit
+
+1. **Protect data and recovery access.** Confirm the Realme C53 target, back up wanted files and signing keys, verify release signing and check administrator exit and recovery before lockdown. Try eligible ADB enrollment first. Reserve any necessary reset for the confirmed Realme. Pair the PC through the normal flow after a reset.
+2. **Exercise the installed release.** Compare screen-off and dimmed operation. Test network loss, process death, force-stop and reboot separately. Check interrupted files and record any Android restrictions. On the mounted Realme, verify that a fresh paired PC request after reboot starts Live View with audio without touching the Station.
+3. **Verify maintenance and handover.** Check signed upgrades preserve pairing and recordings. Exercise Controller replacement with a fresh PC identity, rollback and the service shutdown procedure. Include final regressions in this run. Revoke temporary PC access, remove diagnostic exports and disable development access after verification. Leave the owner a recovery and pairing guide. Keep release artifacts, private logs and credentials outside source control. Report any remaining hardware gaps separately.
