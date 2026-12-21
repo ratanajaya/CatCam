@@ -8,13 +8,26 @@ export async function answer(offer, intercom, settings = { iceServers: [] }, con
     const pc = new RTCPeerConnection({ ...settings, bundlePolicy: 'max-bundle' })
     const iceErrors = []
     pc.onicecandidateerror = event => iceErrors.push(event.errorCode)
-    let audio, timer, outbound
+    let audio, timer, outbound, safetyTimer
     if (controls) {
         const channel = pc.createDataChannel('catcam-quality-v1', { negotiated: true, id: 0 })
+        const safety = pc.createDataChannel('catcam-safety-v1', { negotiated: true, id: 2 })
+        window.safety = null
         if (offer) {
+            let sample = { freeBytes: 1073741824 }
+            const report = () => {
+                if (safety.readyState === 'open') safety.send(JSON.stringify(sample))
+            }
+            window.lowStorage = () => {
+                sample = { freeBytes: 134217728, blocked: 'STORAGE' }
+                report()
+            }
+            safety.onopen = report
+            safetyTimer = setInterval(report, 2000)
             // PC Station fixture deliberately refuses the highest profile.
             channel.onmessage = ({ data }) => channel.send(['LOW', 'STANDARD'].includes(data) ? data : 'REJECTED')
         } else {
+            safety.onmessage = ({ data }) => { window.safety = JSON.parse(data) }
             channel.onmessage = ({ data }) => { window.qualityReply = data }
             window.setQuality = name => {
                 window.qualityReply = null
@@ -24,6 +37,7 @@ export async function answer(offer, intercom, settings = { iceServers: [] }, con
     }
     window.endCall = () => {
         clearInterval(timer)
+        clearInterval(safetyTimer)
         outbound?.getTracks().forEach(track => track.stop())
         audio?.close()
         pc.close()

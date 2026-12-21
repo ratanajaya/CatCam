@@ -89,11 +89,17 @@ private fun StationPairing(api: PairApi) {
                 while (isActive) {
                     try {
                         withContext(Dispatchers.IO) { link.heartbeat() }
-                        message = if (link.streaming) "Live View active" else "Connected • Waiting for a request"
+                        message = when {
+                            link.streaming && media.recording -> "Live View active • Recording"
+                            media.recording -> "Recording • Waiting for a request"
+                            link.streaming -> "Live View active"
+                            else -> "Connected • Waiting for a request"
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        message = "Station unreachable. Retrying…"
+                        message = if (media.recording) "Recording • Connection lost. Retrying…"
+                            else "Station unreachable. Retrying…"
                     }
                     delay(3000)
                 }

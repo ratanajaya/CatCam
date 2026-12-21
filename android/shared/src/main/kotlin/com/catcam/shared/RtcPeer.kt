@@ -1,6 +1,8 @@
 package com.catcam.shared
 
 import com.catcam.shared.session.Status
+import com.catcam.shared.session.Command
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import org.webrtc.*
 import java.nio.ByteBuffer
@@ -13,7 +15,11 @@ interface StationMedia : AutoCloseable {
     val factory: PeerConnectionFactory
     fun status(nowMs: Long): Status
     fun live(observer: CapturerObserver?)
-    fun switchLens(command: com.catcam.shared.session.Command.SwitchLens)
+    fun switchLens(command: Command.SwitchLens)
+    fun startRecording(requestId: String, durationMs: Long?)
+    fun stopRecording(recordingId: String)
+    fun safety(): RecordingSafety
+    val recording: Boolean
     fun disposePeer(connection: PeerConnection)
 }
 
@@ -87,11 +93,24 @@ internal class RtcPeer(
     private var attached = false
     private var sender: RtpSender? = null
     private var channel: DataChannel? = null
+    private var safetyChannel: DataChannel? = null
+    private val safetyReports = SafetyReports()
     private val messages = ArrayBlockingQueue<String>(1)
 
     // A single ordered request at a time. Callbacks only copy bounded data.
     // Sender changes and disposal run on the same thread as the Station heartbeat.
-    private fun qualityChannel() {
+    private fun controlChannels() {
+        val safetyInit = DataChannel.Init().apply { negotiated = true; id = 2 }
+        safetyChannel = pc.createDataChannel("catcam-safety-v1", safetyInit)
+        if (station == null) safetyChannel?.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previous: Long) {}
+            override fun onStateChange() {}
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                if (!buffer.binary && buffer.data.remaining() in 1..128) {
+                    safetyReports.receive(Charsets.UTF_8.decode(buffer.data).toString(), android.os.SystemClock.elapsedRealtime())
+                }
+            }
+        })
         val init = DataChannel.Init().apply { negotiated = true; id = 0 }
         channel = pc.createDataChannel("catcam-quality-v1", init)?.also {
             it.registerObserver(object : DataChannel.Observer {
@@ -105,6 +124,15 @@ internal class RtcPeer(
             })
         }
     }
+
+    fun reportSafety() {
+        val output = safetyChannel ?: return
+        if (output.state() != DataChannel.State.OPEN || output.bufferedAmount() != 0L) return
+        val text = Json.encodeToString(checkNotNull(station).safety())
+        output.send(DataChannel.Buffer(ByteBuffer.wrap(text.toByteArray()), false))
+    }
+
+    fun safety() = safetyReports.latest(android.os.SystemClock.elapsedRealtime())
 
     private fun send(value: String): Boolean {
         val data = ByteBuffer.wrap(value.toByteArray(Charsets.US_ASCII))
@@ -144,7 +172,7 @@ internal class RtcPeer(
         val recv = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
         pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, recv)
         pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, recv)
-        qualityChannel()
+        controlChannels()
         val offer = Description()
         pc.createOffer(offer, MediaConstraints())
         return local(offer)
@@ -159,7 +187,7 @@ internal class RtcPeer(
         val microphone = factory.createAudioSource(MediaConstraints()).also { audio = it }
         videoTrack = factory.createVideoTrack("picture", picture).also { sender = pc.addTrack(it, listOf("station")) }
         audioTrack = factory.createAudioTrack("sound", microphone).also { pc.addTrack(it, listOf("station")) }
-        if (offer.contains("m=application ")) qualityChannel()
+        if (offer.contains("m=application ")) controlChannels()
         remote(SessionDescription.Type.OFFER, offer)
         check(applyQuality(LiveQuality.STANDARD))
         media.live(picture.capturerObserver)
@@ -189,6 +217,8 @@ internal class RtcPeer(
     }
 
     override fun close() {
+        if (station == null) safetyChannel?.unregisterObserver()
+        safetyChannel?.dispose()
         channel?.unregisterObserver()
         channel?.dispose()
         if (station == null) pc.dispose() else station.disposePeer(pc)

@@ -12,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.catcam.shared.session.Lens
+import com.catcam.shared.session.Command
 import com.catcam.shared.session.Status
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -21,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 private sealed interface Adjustment {
     data class Quality(val value: LiveQuality) : Adjustment
-    data class Camera(val lens: Lens) : Adjustment
+    data class Remote(val command: Command) : Adjustment
     data object Audio : Adjustment
 }
 
@@ -32,6 +33,7 @@ internal fun LiveView(api: PairApi, id: String, stop: () -> Unit) {
     val renderer = remember { SurfaceViewRenderer(context) }
     var label by remember { mutableStateOf("Connecting…") }
     var status by remember { mutableStateOf<Status?>(null) }
+    var safety by remember { mutableStateOf<RecordingSafety?>(null) }
     var quality by remember { mutableStateOf(LiveQuality.STANDARD) }
     var sound by remember { mutableStateOf(true) }
     var controls by remember { mutableStateOf<Channel<Adjustment>?>(null) }
@@ -43,10 +45,14 @@ internal fun LiveView(api: PairApi, id: String, stop: () -> Unit) {
     Text(label)
     if (failed) Button(onClick = { retry.trySend(Unit) }) { Text("Retry Live View") }
     status?.let { current ->
-        LiveControls(current, quality, sound, !busy) { change ->
+        LiveControls(current, safety, quality, sound, !busy) { change ->
             if (!busy) {
                 busy = true
-                label = "Applying change…"
+                label = when ((change as? Adjustment.Remote)?.command) {
+                    is Command.StartRecording -> "Starting recording…"
+                    is Command.StopRecording -> "Saving clip…"
+                    else -> "Applying change…"
+                }
                 if (controls?.trySend(change)?.isSuccess != true) busy = false
             }
         }
@@ -87,6 +93,8 @@ internal fun LiveView(api: PairApi, id: String, stop: () -> Unit) {
                             }
                             while (isActive && withContext(Dispatchers.IO) { viewer.watch() }) {
                                 check(SystemClock.elapsedRealtime() - lastFrame.get() < 10000)
+                                status = viewer.currentStatus
+                                safety = viewer.peer.safety()
                                 val change = withTimeoutOrNull(3000) { changes.receive() } ?: continue
                                 label = when (change) {
                                     Adjustment.Audio -> {
@@ -100,11 +108,13 @@ internal fun LiveView(api: PairApi, id: String, stop: () -> Unit) {
                                             "Live View"
                                         } else "Quality unavailable. Current limits kept. Try again."
                                     }
-                                    is Adjustment.Camera -> {
-                                        val updated = withContext(Dispatchers.IO) { viewer.switchLens(change.lens) }
+                                    is Adjustment.Remote -> {
+                                        val command = change.command
+                                        val updated = withContext(Dispatchers.IO) { viewer.change(command) }
                                         status = updated
-                                        if (updated.lens == change.lens) "Live View"
-                                        else "Camera change failed. Check the Station and try again."
+                                        if (command is Command.SwitchLens && updated.lens != command.lens)
+                                            "Camera change failed. Check the Station and try again."
+                                        else "Live View"
                                     }
                                 }
                                 busy = false
@@ -113,6 +123,7 @@ internal fun LiveView(api: PairApi, id: String, stop: () -> Unit) {
                             controls = null
                             changes.close()
                             status = null
+                            safety = null
                             busy = false
                             label = "Live View disconnected"
                             renderer.clearImage()
@@ -143,20 +154,19 @@ internal fun LiveView(api: PairApi, id: String, stop: () -> Unit) {
 }
 
 @Composable
-private fun LiveControls(status: Status, quality: LiveQuality, sound: Boolean,
+private fun LiveControls(status: Status, safety: RecordingSafety?, quality: LiveQuality, sound: Boolean,
                          enabled: Boolean, change: (Adjustment) -> Unit) {
     val front = status.lens == Lens.FRONT
     val target = if (front) Lens.REAR else Lens.FRONT
     Text(if (front) "Front camera" else "Rear camera", style = MaterialTheme.typography.titleMedium)
-    status.recording?.let {
-        Text(if (it.current != null) "Recording at last check • Switching cameras starts a new clip."
-            else "Recording stopped • ${it.reason}")
-    }
+    val active = status.recording?.takeIf { it.current != null }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(enabled = enabled, onClick = { change(Adjustment.Audio) }) {
             Text(if (sound) "Mute" else "Unmute")
         }
-        OutlinedButton(enabled = enabled, onClick = { change(Adjustment.Camera(target)) }) {
+        OutlinedButton(enabled = enabled, onClick = {
+            change(Adjustment.Remote(Command.SwitchLens(target, active?.recordingId)))
+        }) {
             Text(if (front) "Use rear camera" else "Use front camera")
         }
     }
@@ -170,4 +180,6 @@ private fun LiveControls(status: Status, quality: LiveQuality, sound: Boolean,
     }
     Text("Video adapts to the connection. Mute affects playback here only.",
         style = MaterialTheme.typography.bodySmall)
+    HorizontalDivider()
+    RecordingControls(status.recording, safety, enabled) { change(Adjustment.Remote(it)) }
 }

@@ -90,5 +90,10 @@ export async function mediaPeer(localRelay = true, hostedRelay = false, controls
     console.log({ quality: name, size: stats.size, frames: stats.frames });
     return true;
   }
-  return { negotiate, sample, close, relay, port, drop, progress, quality, confirmed };
+  async function checkSafety() {
+    const sample = await chrome.evaluate("window.safety");
+    assert(sample && sample.freeBytes > 256 * 1024 * 1024 && !sample.blocked);
+  }
+  const lowStorage = () => chrome.evaluate("window.lowStorage()");
+  return { negotiate, sample, close, relay, port, drop, progress, quality, confirmed, checkSafety, lowStorage };
 }

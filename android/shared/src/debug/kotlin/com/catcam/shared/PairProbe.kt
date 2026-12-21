@@ -110,6 +110,17 @@ open class PairProbe : Instrumentation() {
                             check(link.streaming)
                             peer("sample")
                             if (controls && index == 0) {
+                                peer("timer")
+                                link.heartbeat()
+                                check(source.recording)
+                                val expires = SystemClock.elapsedRealtime() + 6500
+                                while (source.recording && SystemClock.elapsedRealtime() < expires) Thread.sleep(200)
+                                link.heartbeat()
+                                peer("expired")
+                                measurements += "expired=true "
+                                peer("start")
+                                link.heartbeat()
+                                peer("started")
                                 for ((name, height) in listOf("LOW" to 180, "4K" to 180, "HIGH" to 720, "STANDARD" to 360)) {
                                     peer("quality", JSONObject().put("name", name))
                                     val expected = JSONObject().put("name", if (name == "4K") "REJECTED" else name)
@@ -123,12 +134,17 @@ open class PairProbe : Instrumentation() {
                                     } while (!peer("qualityReply", expected).getBoolean("confirmed"))
                                     measurements += "$name=$height "
                                 }
-                            } else if (controls) {
                                 val rear = JSONObject().put("lens", "REAR")
                                 peer("switch", rear)
                                 link.heartbeat()
                                 peer("switched", rear)
                                 measurements += "rear=true "
+                            } else if (controls) {
+                                peer("stop")
+                                link.heartbeat()
+                                peer("stopped")
+                                check(link.streaming && !source.recording)
+                                measurements += "recording=true "
                             }
                             if (relayTest && index == 0) {
                                 val deadline = SystemClock.elapsedRealtime() + 45_000
@@ -303,13 +319,32 @@ open class PairProbe : Instrumentation() {
         find("720p", true)
         find("Quality unavailable. Current limits kept. Try again.")
         find("Live limits · 180p · 10 fps · 350 kbps")
+        find("1024 MiB free • 256 MiB reserved")
+        find("5 min", true)
+        find("Start recording", true)
+        find("Recording • Clip 1 · Front")
+        val deadline = deadlineLabel(peer("deadline").getLong("deadlineMs"))
+        find(deadline)
         find("Use rear camera", true)
         find("Rear camera")
+        find("Saved on Station · 1 Front")
+        find("Recording • Clip 2 · Rear")
+        peer("interrupt")
+        find("Connection lost. Retrying…")
+        find("Recording • Clip 2 · Rear")
+        find("Saved on Station · 1 Front")
+        find(deadline)
+        find("Stop recording", true)
+        find("Stopped manually")
+        find("Saved on Station · 1 Front, 2 Rear")
+        peer("lowStorage")
+        find("Low storage • Free up space on the Station")
+        find("128 MiB free • 256 MiB reserved")
         find("End Live View", true)
         check(ended.await(3, SECONDS))
         runOnMainSync { host.setContent {} }
         waitForIdleSync()
-        measurements += "controls=true "
+        measurements += "controls=true restoredDeadlineAndClips=true "
     }
 
     private fun controller(api: PairApi, host: PairProbeActivity) {

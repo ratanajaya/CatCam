@@ -6,11 +6,6 @@ import android.os.SystemClock
 import java.io.File
 import java.time.Duration
 
-enum class RecordingPreset(minutes: Long) {
-    FIVE(5), FIFTEEN(15), THIRTY(30), SIXTY(60);
-    val duration: Duration = Duration.ofMinutes(minutes)
-}
-
 internal class Limits(
     val now: () -> Long,
     private val available: () -> Long,
@@ -18,7 +13,7 @@ internal class Limits(
 ) {
     constructor(context: Context, directory: File) : this(
         SystemClock::elapsedRealtime,
-        { directory.usableSpace },
+        { (if (directory.exists()) directory else context.filesDir).usableSpace },
         { context.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE }
     )
 
@@ -28,10 +23,18 @@ internal class Limits(
         Math.addExact(now(), ms)
     }
 
-    fun reason(deadline: Long?): StopReason? = when {
-        deadline != null && now() >= deadline -> StopReason.EXPIRED
-        available() <= 256L * 1024 * 1024 -> StopReason.STORAGE
-        hot() -> StopReason.THERMAL
-        else -> null
+    fun safety(): RecordingSafety {
+        val free = available()
+        val blocked = when {
+            free <= 256L * 1024 * 1024 -> StopReason.STORAGE
+            hot() -> StopReason.THERMAL
+            else -> null
+        }
+        return RecordingSafety(free, blocked)
     }
+
+    fun reason(deadline: Long?): StopReason? =
+        if (deadline != null && now() >= deadline) StopReason.EXPIRED else safety().blocked
 }
+
+data class RecordingSafety(val freeBytes: Long, val blocked: StopReason?)

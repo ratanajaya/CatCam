@@ -5,22 +5,23 @@ import com.catcam.shared.PairProbe
 import com.catcam.shared.StationMedia
 import java.io.File
 import java.time.Duration
+import java.util.UUID
 
 class StationPairProbe : PairProbe() {
     override fun withRecording(block: (StationMedia) -> Unit) {
-        val directory = File(targetContext.cacheDir, "live-test")
+        val directory = File(targetContext.cacheDir, "live-test/${UUID.randomUUID()}")
         CameraMedia(targetContext, directory).use { source ->
-            val recording = source.recorder.start(duration = Duration.ofSeconds(150))
-            val first = checkNotNull(recording.current)
+            val recording = if (controls) null else source.recorder.start(duration = Duration.ofSeconds(150))
             try {
                 block(source)
                 val current = checkNotNull(source.recorder.state())
                 if (controls) {
-                    check(current.completed.single() == first && current.current?.lens == com.catcam.media.Lens.REAR)
-                    check(current.deadlineMs == recording.deadlineMs)
+                    check(current.reason == com.catcam.media.StopReason.MANUAL)
+                    check(current.completed.map { it.lens } == listOf(com.catcam.media.Lens.FRONT, com.catcam.media.Lens.REAR))
                 } else check(recording == current)
-                val clips = source.recorder.stop(recording.id).completed
+                val clips = source.recorder.stop(current.id).completed
                 check(clips.size == if (controls) 2 else 1)
+                check(directory.listFiles()?.size == if (controls) 3 else 1)
                 for (clip in clips) {
                     check(clip.file.length() > 0)
                     val retriever = MediaMetadataRetriever()
@@ -36,8 +37,10 @@ class StationPairProbe : PairProbe() {
                 }
             } finally {
                 source.recorder.close()
-                for (clip in checkNotNull(source.recorder.state()).completed) {
-                    check(!clip.file.exists() || clip.file.delete())
+                // A timer can leave a finalized file from an earlier recording in this run.
+                if (directory.exists()) {
+                    for (file in checkNotNull(directory.listFiles())) check(file.isFile && file.delete())
+                    check(directory.delete())
                 }
             }
         }

@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { hostedFixture } from "./hosted-fixture.ts";
-import { decodeMessage, type Scope } from "../src/messages.ts";
+import { decodeMessage, type Command, type Scope, type Status } from "../src/messages.ts";
 import { StationSession } from "../src/session.ts";
 import { mediaPeer } from "./media.ts";
 import { phoneProbeArgs } from "./phone-options.ts";
@@ -52,13 +52,17 @@ async function stopPulse() { clearInterval(pulse); await pulseWork; }
 const status = () => post(controller.token, { action: "status", stationId });
 const send = (message: object) => ({ action: "send", stationId: scope.stationId, message });
 
+let uiRecording: Status["recording"];
+let uiStarts = 0;
 async function respond(live = false, ui = false) {
   let session: StationSession | undefined;
-  for (let attempt = 0; attempt < 110; attempt++) {
+  for (let attempt = 0; attempt < (ui ? 300 : 110); attempt++) {
     const feed = await post(station.token, beat);
-    if (feed.sessionId && !session && feed.sessionId !== scope.sessionId) {
+    if (feed.sessionId && feed.sessionId !== scope.sessionId) {
       scope.sessionId = feed.sessionId;
-      session = new StationSession(scope, { lens: "FRONT", liveView: false, intercom: false });
+      const recording = ui && uiRecording ? { recording: uiRecording } : {};
+      session = new StationSession(scope, { ...recording, lens: recording.recording?.current?.lens ?? "FRONT",
+        liveView: false, intercom: false });
       await post(station.token, send({ v: 1, type: "state", scope, snapshot: session.snapshot }));
     }
     if (session && feed.request) {
@@ -66,10 +70,32 @@ async function respond(live = false, ui = false) {
       assert(request.type === "request");
       const status = session.snapshot.status;
       if (ui && status.liveView) {
-        assert(request.command.type === "switchLens" && request.command.lens === "REAR");
-        const reply = session.handle(request, true, feed.nowMs, () => ({ ...status, lens: "REAR" }));
+        const cmd = request.command;
+        if (cmd.type === "startRecording") {
+          assert.equal(++uiStarts, 1);
+          assert.equal(cmd.durationMs, 300000);
+          uiRecording = { recordingId: randomUUID(), completed: [], deadlineMs: feed.nowMs + 300000,
+            current: { clipId: randomUUID(), lens: "FRONT" } };
+        } else {
+          assert(uiRecording?.current);
+          assert(cmd.type === "switchLens" || cmd.type === "stopRecording");
+          assert.equal(cmd.recordingId, uiRecording.recordingId);
+          const { current, ...rest } = uiRecording;
+          const completed = [...rest.completed, current];
+          if (cmd.type === "switchLens") {
+            assert.equal(cmd.lens, "REAR");
+            uiRecording = { ...rest, completed, current: { clipId: randomUUID(), lens: "REAR" } };
+          } else {
+            assert.equal(completed.length, 2);
+            uiRecording = { ...rest, completed, reason: "MANUAL" };
+          }
+        }
+        const next: Status = { ...status, lens: uiRecording.current?.lens ?? status.lens, recording: uiRecording };
+        const reply = session.handle(request, true, feed.nowMs, () => next);
+        assert.equal(reply.type, "ack");
         await post(station.token, send(reply));
-        return;
+        if (cmd.type === "stopRecording") return;
+        continue;
       }
       assert(request.command.type === (live ? "liveView" : "readStatus"));
       const reply = session.handle(request, true, feed.nowMs, () => ({ ...status, liveView: live }));
@@ -104,8 +130,32 @@ async function ice(token: string) {
 }
 let previousRecording: unknown;
 
+async function liveCommand(command: Command, duplicate = false) {
+  const feed = await status();
+  const snapshot = decodeMessage(JSON.parse(feed.response));
+  assert((snapshot.type === "ack" || snapshot.type === "state") && snapshot.snapshot.status.liveView);
+  await post(controller.token, { action: "watch", stationId, sessionId: scope.sessionId });
+  const body = send({ type: "request", v: 1, scope, requestId: randomUUID(),
+    baseRevision: snapshot.snapshot.revision, issuedAtMs: feed.nowMs, expiresAtMs: feed.nowMs + 14000, command });
+  await post(controller.token, body);
+  if (duplicate) await post(controller.token, body);
+}
+
 async function handle(path: string, input: Record<string, string | boolean>) {
   switch (path) {
+    case "/lowStorage":
+      assert(controls && uiRecording?.reason === "MANUAL");
+      await media!.lowStorage();
+      break;
+    case "/deadline":
+      assert(controls && uiRecording?.deadlineMs);
+      return { deadlineMs: uiRecording.deadlineMs };
+    case "/interrupt": {
+      assert(controls && uiRecording?.current?.lens === "REAR" && uiRecording.deadlineMs);
+      await post(station.token, { action: "hangup", stationId: scope.stationId, sessionId: scope.sessionId });
+      await media!.drop();
+      break;
+    }
     case "/identity":
       assert(remote, "Hosted identity tracking only");
       remote.track(String(input.uid));
@@ -146,6 +196,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     }
     case "/revoke":
       await responder;
+      if (controls) assert(uiStarts === 1 && uiRecording?.reason === "MANUAL");
       await stopPulse();
       await post(station.token, { action: "revoke", controllerId: scope.controllerId });
       break;
@@ -172,7 +223,8 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       const state = decodeMessage(JSON.parse((await status()).response));
       assert(state.type === "state" && !state.snapshot.status.liveView);
       const recording = state.snapshot.status.recording;
-      assert(recording?.current && recording.deadlineMs);
+      if (controls && !previousRecording) assert(!recording);
+      else assert(recording?.current && recording.deadlineMs);
       if (previousRecording) assert(isDeepStrictEqual(previousRecording, recording));
       previousRecording = recording;
       const sdp = await media!.negotiate(await ice(controller.token));
@@ -199,16 +251,34 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     case "/qualityReply":
       await post(controller.token, { action: "watch", stationId, sessionId: scope.sessionId });
       return { confirmed: await media!.confirmed(String(input.name), Number(input.height)) };
+    case "/timer":
+      await liveCommand({ type: "startRecording", durationMs: 3000 });
+      break;
+    case "/expired": {
+      const state = decodeMessage(JSON.parse((await status()).response));
+      assert(state.type === "state" && state.snapshot.revision === 3 && state.snapshot.status.liveView);
+      const timed = state.snapshot.status.recording;
+      assert(timed?.reason === "EXPIRED" && timed.completed.length === 1);
+      break;
+    }
+    case "/start":
+      await liveCommand({ type: "startRecording", durationMs: 300000 }, true);
+      break;
+    case "/started": {
+      const ack = decodeMessage(JSON.parse((await status()).response));
+      assert(ack.type === "ack" && ack.snapshot.revision === 4);
+      const first = ack.snapshot.status.recording;
+      assert(first?.current?.lens === "FRONT" && !first.completed.length && first.deadlineMs);
+      previousRecording = first;
+      break;
+    }
     case "/switch": {
       const feed = await status();
       const ack = decodeMessage(JSON.parse(feed.response));
       assert(ack.type === "ack");
       const recording = ack.snapshot.status.recording;
       assert(recording?.current);
-      await post(controller.token, { action: "watch", stationId, sessionId: scope.sessionId });
-      await post(controller.token, send({ type: "request", v: 1, scope, requestId: randomUUID(),
-        baseRevision: ack.snapshot.revision, issuedAtMs: feed.nowMs, expiresAtMs: feed.nowMs + 14000,
-        command: { type: "switchLens", lens: input.lens, recordingId: recording.recordingId } }));
+      await liveCommand({ type: "switchLens", lens: "REAR", recordingId: recording.recordingId });
       break;
     }
     case "/switched": {
@@ -218,7 +288,27 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       const next = ack.snapshot.status.recording;
       assert(next?.current && next.completed.length === 1);
       assert.deepEqual({ ...next, current: next.completed[0], completed: [] }, previousRecording);
+      previousRecording = next;
+      await media!.checkSafety();
       await sleep(1800);
+      await media!.progress();
+      break;
+    }
+    case "/stop": {
+      const ack = decodeMessage(JSON.parse((await status()).response));
+      assert(ack.type === "ack" && ack.snapshot.status.recording?.current);
+      assert.deepEqual(ack.snapshot.status.recording, previousRecording);
+      await liveCommand({ type: "stopRecording", recordingId: ack.snapshot.status.recording.recordingId });
+      break;
+    }
+    case "/stopped": {
+      const ack = decodeMessage(JSON.parse((await status()).response));
+      assert(ack.type === "ack" && ack.snapshot.status.liveView);
+      const stopped = ack.snapshot.status.recording;
+      assert(stopped?.reason === "MANUAL" && stopped.completed.length === 2);
+      const { reason, completed, ...rest } = stopped;
+      assert.deepEqual({ ...rest, current: completed[1], completed: [completed[0]] }, previousRecording);
+      await sleep(700);
       await media!.progress();
       await post(controller.token, { action: "hangup", stationId, sessionId: scope.sessionId });
       break;

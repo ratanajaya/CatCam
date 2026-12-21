@@ -43,8 +43,7 @@ class RecorderTest {
         error("No autonomous stop")
     }
 
-    @Test fun presetsAndCustomExpiry() {
-        assertEquals(listOf(5L, 15L, 30L, 60L), RecordingPreset.entries.map { it.duration.toMinutes() })
+    @Test fun customExpiry() {
         assertThrows(IllegalArgumentException::class.java) { limits.deadline(java.time.Duration.ZERO) }
         recorder().use {
             val request = UUID.randomUUID()
@@ -65,12 +64,14 @@ class RecorderTest {
         recorder().use {
             it.start()
             hot = true
+            assertEquals(RecordingSafety(free, StopReason.THERMAL), it.safety())
             clock.addAndGet(300)
             assertEquals(StopReason.THERMAL, awaitStop(it).reason)
             assertNull(it.start().current)
             hot = false
             it.start()
-            free = 100
+            free = 256L * 1024 * 1024
+            assertEquals(RecordingSafety(free, StopReason.STORAGE), it.safety())
             clock.addAndGet(300)
             assertEquals(StopReason.STORAGE, awaitStop(it).reason)
             assertEquals(StopReason.STORAGE, it.start().reason)

@@ -136,7 +136,9 @@ Expect Controller routes `host`, `relay`, `relay` and PC receiver pairs `host/ho
 
 Use the local WebRTC procedure above with both updated debug APKs, substituting `npm run test:controls` for `npm run test:media`. Keep the Realme unlocked and both cameras pointed into a private test area. The probe uses only the test identity and drives the production Live View composable in a debug activity. Expect a failed initial connection, explicit retry, mute and unmute, accepted and rejected quality requests, a camera change and hangup. The PC Station uses a synthetic source and rejects 720p intentionally.
 
-As Station the Realme sends live video while recording. The PC requests low, invalid, high and standard quality, checks received dimensions and media progress, then verifies recording continuity after an outage. The relayed call switches to rear and checks the recording ID, deadline and completed front clip. Both MP4 files must have their respective capture dimensions, audio metadata and a decodable frame. Confirm cleanup as above. No hosted service change is required.
+The controls suite runs the Realme Station first. The PC checks a short timer expiry, submits the same five-minute start request twice, then requests low, invalid, high and standard quality. It checks received dimensions, free space and media progress, switches to rear, interrupts signaling and reconnects over the local relay. Check the same recording ID, deadline, completed front clip and current rear clip before stopping. Media must keep advancing after stop. Expect three files including the timer test. Both switched recording files must have their respective capture dimensions, audio metadata and a decodable frame.
+
+The Controller run starts a five-minute recording on the PC fixture, switches cameras and reconnects automatically after a forced interruption. Verify exactly one start, the unchanged deadline and both clip entries, manual stop and a simulated low-storage warning. Confirm cleanup as above. No hosted service change is required.
 
 ### Repeating the M1 device checks
 

@@ -90,7 +90,11 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 ## Controller features
 
-**Live View and Local Recording.** Add quality and audio controls, recording timers, camera switching, remaining space and a clip browser. Transfer previews and downloads over an authenticated WebRTC data channel in resumable chunks. Give live media priority. Check interruption, resumption, length, file integrity and explicit deletion. Design for [Android 16 job limits](https://developer.android.com/about/versions/16/behavior-changes-all). Verify transfer behavior on the Realme in a separate Controller run. Galaxy A26 results remain unknown until tested there.
+**Recording controls.** Live View sends scoped `startRecording` and `stopRecording` commands through the service. The Controller serializes these with camera changes and waits for the resulting Station snapshot. Manual recording has no deadline. Presets and positive whole-minute custom values use the Station timer. While a recording is active, the Station publishes a new state after an autonomous stop and the viewer checks for it on lease renewal. Ending the view closes the peer only. The Station app still needs to stay in the foreground.
+
+**Recording safety.** During Live View the Station reports free bytes and any storage or thermal block on negotiated WebRTC channel 2 (`catcam-safety-v1`). Reports are advisory and expire after ten seconds. A missing or blocked report disables start. Stop remains available. The recorder independently enforces limits when opening each clip and throughout capture.
+
+**Planned recording library.** Transfer previews and downloads over an authenticated WebRTC data channel in resumable chunks. Give live media priority. Check interruption, resumption, length, file integrity and explicit deletion. Design for [Android 16 job limits](https://developer.android.com/about/versions/16/behavior-changes-all). Verify transfer behavior on the Realme in a separate Controller run. Galaxy A26 results remain unknown until tested there.
 
 **Video Intercom.** Add the Controller camera and microphone to an authorized session. Display the caller automatically on the Station, use the speaker and restore the previous monitoring state when the call ends. Check incoming calls during Local Recording and try voice-only and push-to-talk where practical. Revoke camera and microphone permissions during tests and report actionable errors.
 

@@ -38,6 +38,8 @@ class Recorder internal constructor(
     private var session: Recording? = null
     private var worker: Writer? = null
 
+    fun safety() = limits.safety()
+
     @Synchronized fun state(): Recording? {
         val current = worker
         if (current != null && current.finished.isDone) finish(current)

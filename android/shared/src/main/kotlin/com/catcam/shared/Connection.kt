@@ -75,15 +75,32 @@ internal class StationLink(private val api: PairApi, private val media: StationM
         }
         peer?.checkConnection()
         peer?.processQuality()
-        if (!beat.has("request")) return
+        peer?.reportSafety()
+        val active = checkNotNull(session)
+        if (!beat.has("request")) {
+            // A timer or safety stop can finish the clip without a Controller command.
+            if (active.snapshot.status.recording?.current != null && media != null) {
+                val updated = media.status(serverMs)
+                if (updated != active.snapshot.status) api.send(active.publish(updated))
+            }
+            return
+        }
         val request = beat.message("request") as Request
         // Include the whole round trip so a delayed response cannot extend the lease.
         val now = serverTimeMs(serverMs, sampledAt, SystemClock.elapsedRealtime())
-        val active = checkNotNull(session)
         var answer: String? = null
         val reply = active.handle(request, true, now) { command ->
             when (command) {
                 Command.ReadStatus -> Unit
+                is Command.StartRecording -> {
+                    check(streaming && media != null)
+                    require(command.durationMs == null || command.durationMs <= MAX_SAFE - serverMs - 60_000)
+                    media.startRecording(request.requestId, command.durationMs)
+                }
+                is Command.StopRecording -> {
+                    check(streaming && media != null)
+                    media.stopRecording(command.recordingId)
+                }
                 is Command.SwitchLens -> {
                     check(streaming && media != null)
                     media.switchLens(command)
@@ -103,7 +120,8 @@ internal class StationLink(private val api: PairApi, private val media: StationM
                 }
                 else -> error("Unsupported command")
             }
-            media?.status(serverMs) ?: active.snapshot.status
+            val sampledNow = serverTimeMs(serverMs, sampledAt, SystemClock.elapsedRealtime()) ?: serverMs
+            media?.status(sampledNow) ?: active.snapshot.status
         }
         api.send(reply, answer)
         if (reply is Rejection && reply.code == Code.FAILED) close()
@@ -161,13 +179,15 @@ internal class Viewer(
         throw ApiError(408)
     }
 
-    suspend fun switchLens(lens: Lens): Status {
+    val currentStatus get() = checkNotNull(controller.snapshot).status
+
+    suspend fun change(command: Command): Status {
+        require(command is Command.SwitchLens || command is Command.StartRecording || command is Command.StopRecording)
         val current = checkNotNull(scope)
         val previous = checkNotNull(controller.snapshot)
-        val recording = previous.status.recording?.takeIf { it.current != null }
         val now = api.session("watch", current).getLong("nowMs")
         val request = Request(1, current, UUID.randomUUID().toString(), previous.revision,
-            now, now + 14_000, Command.SwitchLens(lens, recording?.recordingId))
+            now, now + 14_000, command)
         check(controller.begin(request))
         api.send(request)
         val timeout = SystemClock.elapsedRealtime() + 15_000
@@ -192,6 +212,14 @@ internal class Viewer(
     fun watch(): Boolean {
         peer.checkConnection()
         api.session("watch", checkNotNull(scope))
+        if (currentStatus.recording?.current != null) {
+            val feed = status()
+            check(feed.getBoolean("online") && feed.getString("sessionId") == scope?.sessionId)
+            if (feed.has("response")) {
+                val update = feed.message("response")
+                if (update is State) controller.receive(update)
+            }
+        }
         return elapsed() < renewAt
     }
 
