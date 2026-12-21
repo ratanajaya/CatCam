@@ -1,0 +1,21 @@
+package com.catcam.shared
+
+import android.app.Application
+import android.os.Build
+import android.os.Process
+import android.util.Log
+import org.webrtc.PeerConnectionFactory
+
+class ProbeApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(this).createInitializationOptions()
+        )
+        val factory = PeerConnectionFactory.builder().createPeerConnectionFactory()
+        factory.dispose()
+        Log.i("CatCam", "$packageName Android ${Build.VERSION.RELEASE} " +
+            "API ${Build.VERSION.SDK_INT} ${Build.SUPPORTED_ABIS.first()} " +
+            "64bit=${Process.is64Bit()} WebRTC initialized")
+    }
+}

@@ -1,0 +1,17 @@
+# Local build state and device data
+.gradle/
+.kotlin/
+.idea/
+**/build/
+local.properties
+*.iml
+*.jks
+*.keystore
+*.apk
+*.aab
+*.mp4
+*.mp4.part
+*.webm
+*.h264
+*.log
+node_modules/
