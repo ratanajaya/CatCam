@@ -19,10 +19,10 @@ export async function headless() {
             cdp.close()
         }
         if (chrome.exitCode === null) {
-            await Promise.race([once(chrome, 'close'), delay(2000, null, { ref: false })])
+            await Promise.race([once(chrome, 'close'), delay(5000, null, { ref: false })])
             if (chrome.exitCode === null) chrome.kill()
         }
-        rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
+        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     }
     try {
         for (let i = 0; i < 100; i++) {

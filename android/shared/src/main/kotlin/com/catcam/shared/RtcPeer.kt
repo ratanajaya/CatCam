@@ -3,6 +3,8 @@ package com.catcam.shared
 import com.catcam.shared.session.Status
 import org.json.JSONObject
 import org.webrtc.*
+import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit.SECONDS
 
@@ -11,6 +13,7 @@ interface StationMedia : AutoCloseable {
     val factory: PeerConnectionFactory
     fun status(nowMs: Long): Status
     fun live(observer: CapturerObserver?)
+    fun switchLens(command: com.catcam.shared.session.Command.SwitchLens)
     fun disposePeer(connection: PeerConnection)
 }
 
@@ -82,6 +85,58 @@ internal class RtcPeer(
     private var videoTrack: VideoTrack? = null
     private var audioTrack: AudioTrack? = null
     private var attached = false
+    private var sender: RtpSender? = null
+    private var channel: DataChannel? = null
+    private val messages = ArrayBlockingQueue<String>(1)
+
+    // A single ordered request at a time. Callbacks only copy bounded data.
+    // Sender changes and disposal run on the same thread as the Station heartbeat.
+    private fun qualityChannel() {
+        val init = DataChannel.Init().apply { negotiated = true; id = 0 }
+        channel = pc.createDataChannel("catcam-quality-v1", init)?.also {
+            it.registerObserver(object : DataChannel.Observer {
+                override fun onBufferedAmountChange(previous: Long) {}
+                override fun onStateChange() {}
+                override fun onMessage(buffer: DataChannel.Buffer) {
+                    if (!buffer.binary && buffer.data.remaining() in 1..16) {
+                        messages.offer(Charsets.US_ASCII.decode(buffer.data).toString())
+                    }
+                }
+            })
+        }
+    }
+
+    private fun send(value: String): Boolean {
+        val data = ByteBuffer.wrap(value.toByteArray(Charsets.US_ASCII))
+        return channel?.send(DataChannel.Buffer(data, false)) == true
+    }
+
+    fun requestQuality(quality: LiveQuality): Boolean {
+        val control = channel ?: return false
+        if (control.state() != DataChannel.State.OPEN || !send(quality.name)) return false
+        // Never reuse this exchange after an uncertain outcome.
+        return when (messages.poll(8, SECONDS)) {
+            quality.name -> true
+            "REJECTED" -> false
+            else -> error("Quality unconfirmed")
+        }
+    }
+
+    fun processQuality() {
+        val request = messages.poll() ?: return
+        check(send(qualityReply(request, ::applyQuality)))
+    }
+
+    private fun applyQuality(quality: LiveQuality): Boolean {
+        val target = checkNotNull(sender)
+        val params = target.parameters
+        val encoding = params.encodings.singleOrNull() ?: return false
+        encoding.maxBitrateBps = quality.kbps * 1000
+        encoding.maxFramerate = quality.fps
+        if (!target.setParameters(params)) return false
+        checkNotNull(video).adaptOutputFormat(quality.width, quality.height, quality.fps)
+        return true
+    }
 
     fun offer(): String {
         check(station == null)
@@ -89,6 +144,7 @@ internal class RtcPeer(
         val recv = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
         pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, recv)
         pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, recv)
+        qualityChannel()
         val offer = Description()
         pc.createOffer(offer, MediaConstraints())
         return local(offer)
@@ -99,12 +155,13 @@ internal class RtcPeer(
         pc.setAudioPlayout(false)
         // Add tracks before applying the offer so they bind to the offered m-lines.
         val picture = factory.createVideoSource(false).also { video = it }
-        picture.adaptOutputFormat(640, 360, 24)
         picture.capturerObserver.onCapturerStarted(true)
         val microphone = factory.createAudioSource(MediaConstraints()).also { audio = it }
-        videoTrack = factory.createVideoTrack("picture", picture).also { pc.addTrack(it, listOf("station")) }
+        videoTrack = factory.createVideoTrack("picture", picture).also { sender = pc.addTrack(it, listOf("station")) }
         audioTrack = factory.createAudioTrack("sound", microphone).also { pc.addTrack(it, listOf("station")) }
+        if (offer.contains("m=application ")) qualityChannel()
         remote(SessionDescription.Type.OFFER, offer)
+        check(applyQuality(LiveQuality.STANDARD))
         media.live(picture.capturerObserver)
         attached = true
         val answer = Description()
@@ -132,6 +189,8 @@ internal class RtcPeer(
     }
 
     override fun close() {
+        channel?.unregisterObserver()
+        channel?.dispose()
         if (station == null) pc.dispose() else station.disposePeer(pc)
         if (attached) station?.live(null)
         video?.capturerObserver?.onCapturerStopped()

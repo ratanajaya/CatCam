@@ -6,6 +6,12 @@ import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_DENIED
 import android.os.Bundle
 import android.os.SystemClock
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import java.io.IOException
@@ -21,6 +27,7 @@ open class PairProbe : Instrumentation() {
     private lateinit var fixture: String
     private var step = "setup"
     private val media get() = args.getString("media") == "true"
+    protected val controls get() = args.getString("controls") == "true"
     private val hosted get() = args.getString("hosted") == "true"
     private val relayTest get() = args.getString("relay") == "true"
     private var measurements = ""
@@ -64,7 +71,7 @@ open class PairProbe : Instrumentation() {
                 check(api.call("inspect").getString("stationId") == challenge.getString("stationId"))
                 station(api, challenge)
             } else {
-                controller(client())
+                controller(client(), host as PairProbeActivity)
             }
         }
         runOnMainSync { host.finish() }
@@ -102,6 +109,27 @@ open class PairProbe : Instrumentation() {
                             link.heartbeat()
                             check(link.streaming)
                             peer("sample")
+                            if (controls && index == 0) {
+                                for ((name, height) in listOf("LOW" to 180, "4K" to 180, "HIGH" to 720, "STANDARD" to 360)) {
+                                    peer("quality", JSONObject().put("name", name))
+                                    val expected = JSONObject().put("name", if (name == "4K") "REJECTED" else name)
+                                        .put("height", height.toString())
+                                    // WebRTC can take several seconds to ramp back up after the low cap.
+                                    val deadline = SystemClock.elapsedRealtime() + 25000
+                                    do {
+                                        Thread.sleep(250)
+                                        link.heartbeat()
+                                        check(SystemClock.elapsedRealtime() < deadline) { "Quality $name" }
+                                    } while (!peer("qualityReply", expected).getBoolean("confirmed"))
+                                    measurements += "$name=$height "
+                                }
+                            } else if (controls) {
+                                val rear = JSONObject().put("lens", "REAR")
+                                peer("switch", rear)
+                                link.heartbeat()
+                                peer("switched", rear)
+                                measurements += "rear=true "
+                            }
                             if (relayTest && index == 0) {
                                 val deadline = SystemClock.elapsedRealtime() + 45_000
                                 while (!peer("renewal").getBoolean("due")) {
@@ -216,7 +244,75 @@ open class PairProbe : Instrumentation() {
         }
     }
 
-    private fun controller(api: PairApi) {
+    private fun liveScreen(api: PairApi, id: String, host: PairProbeActivity) {
+        fun find(text: String, click: Boolean = false) {
+            step = "UI $text click=$click"
+            fun visit(node: AccessibilityNodeInfo): Boolean {
+                if (!node.refresh() || node.packageName != targetContext.packageName) return false
+                if (node.text?.toString() == text) {
+                    if (!click) return true
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    if (!node.isVisibleToUser || !node.isEnabled || bounds.isEmpty) return false
+                    // Dispatch inside this test activity only, using the rendered text bounds.
+                    runOnMainSync {
+                        val offset = IntArray(2)
+                        host.window.decorView.getLocationOnScreen(offset)
+                        val down = SystemClock.uptimeMillis()
+                        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                                bounds.exactCenterX() - offset[0], bounds.exactCenterY() - offset[1], 0)
+                            host.dispatchTouchEvent(event)
+                            event.recycle()
+                        }
+                    }
+                    return true
+                }
+                return (0 until node.childCount).any { node.getChild(it)?.let(::visit) == true }
+            }
+            val until = SystemClock.elapsedRealtime() + 15000
+            while (SystemClock.elapsedRealtime() < until) {
+                if (uiAutomation.rootInActiveWindow?.let(::visit) == true) {
+                    if (click) {
+                        waitForIdleSync()
+                        Thread.sleep(400)
+                    }
+                    return
+                }
+                Thread.sleep(150)
+            }
+            error("Missing control")
+        }
+        peer("offline")
+        val ended = CountDownLatch(1)
+        runOnMainSync {
+            host.setContent {
+                MaterialTheme { Column { LiveView(api, id) { ended.countDown() } } }
+            }
+        }
+        find("Retry Live View")
+        peer("online")
+        peer("sender", JSONObject().put("ui", true))
+        find("Retry Live View", true)
+        find("Front camera")
+        find("Mute", true)
+        find("Unmute", true)
+        find("180p", true)
+        find("Live limits · 180p · 10 fps · 350 kbps")
+        find("Mute")
+        find("720p", true)
+        find("Quality unavailable. Current limits kept. Try again.")
+        find("Live limits · 180p · 10 fps · 350 kbps")
+        find("Use rear camera", true)
+        find("Rear camera")
+        find("End Live View", true)
+        check(ended.await(3, SECONDS))
+        runOnMainSync { host.setContent {} }
+        waitForIdleSync()
+        measurements += "controls=true "
+    }
+
+    private fun controller(api: PairApi, host: PairProbeActivity) {
         val fixture = peer("challenge")
         val code = PairCode(fixture.getString("stationId"), fixture.getString("challenge"))
         step = "QR decode"
@@ -229,6 +325,7 @@ open class PairProbe : Instrumentation() {
         val result = runBlocking { api.readStatus(scanned.stationId) }
         check(result.snapshot?.revision == 1L && !result.snapshot.status.liveView)
         if (media) receive(api, scanned.stationId)
+        if (controls) liveScreen(api, scanned.stationId, host)
         if (!hosted) {
             peer("offline")
             val unavailable = runCatching { runBlocking { api.readStatus(scanned.stationId) } }.exceptionOrNull()

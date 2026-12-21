@@ -91,6 +91,25 @@ class RecorderTest {
         }
     }
 
+    @Test fun liveSwitchChecksTheActualRecordingAndPreservesItsDeadline() {
+        var lens = Lens.FRONT
+        Recorder(folder.root, { lens }, limits, { writer }, { lens = it }).use {
+            it.switchLiveLens(null, Lens.REAR)
+            assertEquals(Lens.REAR, lens)
+            val first = it.start(duration = java.time.Duration.ofMinutes(5))
+            assertThrows(IllegalArgumentException::class.java) { it.switchLiveLens(null, Lens.FRONT) }
+            assertEquals(first, it.state())
+            it.switchLiveLens(first.id, Lens.FRONT)
+            val next = checkNotNull(it.state())
+            assertEquals(first.deadlineMs, next.deadlineMs)
+            assertEquals(first.current, next.completed.single())
+            assertEquals(Lens.FRONT, next.current?.lens)
+            it.stop(first.id)
+            assertThrows(IllegalArgumentException::class.java) { it.switchLiveLens(first.id, Lens.REAR) }
+            assertEquals(Lens.FRONT, lens)
+        }
+    }
+
     @Test fun failedLensPreservesFirstClip() {
         Recorder(folder.root, { Lens.FRONT }, limits, { writer }, { error("busy") }).use {
             val first = it.start()

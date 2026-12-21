@@ -74,6 +74,7 @@ internal class StationLink(private val api: PairApi, private val media: StationM
             api.send(State(1, current, fresh.snapshot))
         }
         peer?.checkConnection()
+        peer?.processQuality()
         if (!beat.has("request")) return
         val request = beat.message("request") as Request
         // Include the whole round trip so a delayed response cannot extend the lease.
@@ -83,6 +84,10 @@ internal class StationLink(private val api: PairApi, private val media: StationM
         val reply = active.handle(request, true, now) { command ->
             when (command) {
                 Command.ReadStatus -> Unit
+                is Command.SwitchLens -> {
+                    check(streaming && media != null)
+                    media.switchLens(command)
+                }
                 is Command.LiveView -> {
                     if (command.enabled) {
                         check(peer == null && media != null && beat.has("offer"))
@@ -113,20 +118,23 @@ internal class Viewer(
     private var scope: Scope? = null
     private var connection: RtcPeer? = null
     private var renewAt = Long.MAX_VALUE
+    private lateinit var controller: ControllerSession
     val peer get() = checkNotNull(connection)
 
-    suspend fun start(egl: EglBase.Context, sink: VideoSink): Snapshot {
-        fun status() = api.call("status", JSONObject().put("stationId", stationId))
+    private fun status() = api.call("status", JSONObject().put("stationId", stationId))
+
+    suspend fun start(egl: EglBase.Context, sound: Boolean = true, sink: VideoSink): Snapshot {
         val presence = status()
         check(presence.getBoolean("online"))
         val current = api.call("open", JSONObject().put("stationId", stationId)
             .put("connectionId", presence.getString("connectionId"))).scope()
         scope = current
-        val controller = ControllerSession(current)
+        controller = ControllerSession(current)
         val settings = api.session("ice", current)
         if (settings.has("expiresAtMs")) renewAt = elapsed() +
             settings.getLong("expiresAtMs") - settings.getLong("nowMs") - 120_000
         connection = RtcPeer(settings, egl = egl, sink = sink)
+        peer.pc.setAudioPlayout(sound)
         val offer = peer.offer()
         val timeout = SystemClock.elapsedRealtime() + 25_000
         while (SystemClock.elapsedRealtime() < timeout) {
@@ -149,6 +157,34 @@ internal class Viewer(
                 now, now + 14_000, Command.LiveView(true))
             check(controller.begin(request))
             api.send(request, offer)
+        }
+        throw ApiError(408)
+    }
+
+    suspend fun switchLens(lens: Lens): Status {
+        val current = checkNotNull(scope)
+        val previous = checkNotNull(controller.snapshot)
+        val recording = previous.status.recording?.takeIf { it.current != null }
+        val now = api.session("watch", current).getLong("nowMs")
+        val request = Request(1, current, UUID.randomUUID().toString(), previous.revision,
+            now, now + 14_000, Command.SwitchLens(lens, recording?.recordingId))
+        check(controller.begin(request))
+        api.send(request)
+        val timeout = SystemClock.elapsedRealtime() + 15_000
+        var nextWatch = SystemClock.elapsedRealtime() + 4000
+        while (SystemClock.elapsedRealtime() < timeout) {
+            delay(300)
+            if (SystemClock.elapsedRealtime() >= nextWatch) {
+                watch()
+                nextWatch = SystemClock.elapsedRealtime() + 4000
+            }
+            val feed = status()
+            check(feed.getBoolean("online") && feed.getString("sessionId") == current.sessionId)
+            if (!feed.has("response")) continue
+            val message = feed.message("response")
+            if (!controller.receive(message)) continue
+            check(controller.ready)
+            if (message is Ack) return message.snapshot.status.also { check(it.liveView) }
         }
         throw ApiError(408)
     }

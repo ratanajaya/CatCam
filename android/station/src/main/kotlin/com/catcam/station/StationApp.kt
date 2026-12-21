@@ -9,6 +9,7 @@ import com.catcam.shared.StationMedia
 import com.catcam.shared.session.*
 import org.webrtc.*
 import java.io.File
+import java.util.UUID
 
 class StationApp : CatCamApp() {
     override fun stationMedia() = CameraMedia(this)
@@ -29,6 +30,17 @@ class CameraMedia(context: Context, directory: File = File(context.filesDir, "re
     }
 
     override fun disposePeer(connection: PeerConnection) = capture.disposePeer(connection)
+
+    override fun switchLens(command: Command.SwitchLens) {
+        val target = com.catcam.media.Lens.valueOf(command.lens.name)
+        try {
+            recorder.switchLiveLens(command.recordingId?.let(UUID::fromString), target)
+        } catch (failure: Exception) {
+            // CaptureOwners restores the old camera when possible. Report its actual lens.
+            if (capture.activeLens == null) throw failure
+        }
+        check(capture.activeLens != null)
+    }
 
     override fun status(nowMs: Long): Status {
         fun clip(value: com.catcam.media.Clip) = Clip(value.id.toString(), Lens.valueOf(value.lens.name))

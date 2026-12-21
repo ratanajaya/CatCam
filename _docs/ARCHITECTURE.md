@@ -84,7 +84,9 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 **Recording state.** The Station owns the recording ID, monotonic deadline and clip list. The encoder writes a private partial file, then publishes the MP4 after muxer finalization. Finalize before switching and wait for both encoded tracks before acknowledging the new clip. If a switch fails, preserve completed clips and report the current state. The initial safety limits are 256 MiB free and Android severe thermal status. Never silently delete existing recordings.
 
-**Video quality fallback.** Adapt the live stream to the connection independently of the file. If the device cannot sustain two encoder instances, test a shared encoded profile and document the loss of independent quality control before adopting it.
+**Live controls.** Three presets cap WebRTC output at 180p/10 fps/350 kbps, 360p/24 fps/1500 kbps (default) or 720p/30 fps/3000 kbps. WebRTC can deliver less. The viewer negotiates ordered data channel 0 (`catcam-quality-v1`) inside the authenticated peer. Only the peer's video limits use this channel. The Station checks the lease on heartbeat, applies the sender limits and adapts the live video source. It echoes `LOW`, `STANDARD` or `HIGH` on success, or replies `REJECTED`. One change can be outstanding. An uncertain reply retires the peer. Neither the camera format nor the MP4 encoder changes. Mute controls Controller playback only.
+
+**Live camera changes.** The existing scoped `switchLens` request goes through the service with the last confirmed revision and active recording ID. The Station checks the recording again before switching. It returns the resulting lens and recording snapshot. The Controller never replays a pending switch on reconnect.
 
 ## Controller features
 

@@ -12,9 +12,10 @@ import { mediaPeer } from "./media.ts";
 import { phoneProbeArgs } from "./phone-options.ts";
 
 const exec = promisify(execFile);
+const controls = process.argv.includes("--controls");
 async function adb(...args: string[]) {
   try {
-    return (await exec("adb", args, { windowsHide: true, timeout: process.argv.includes("--relay") ? 180_000 : 60_000 })).stdout;
+    return (await exec("adb", args, { windowsHide: true, timeout: controls || process.argv.includes("--relay") ? 180_000 : 60_000 })).stdout;
   } catch {
     throw new Error("ADB failed. Check the authorized Realme connection and platform-tools.");
   }
@@ -28,7 +29,8 @@ const hostedIndex = process.argv.indexOf("--hosted");
 const hosted = hostedIndex >= 0;
 const relayTest = process.argv.includes("--relay");
 assert(!relayTest || (hosted && process.argv.includes("--media")), "Relay checks require hosted media");
-const media = process.argv.includes("--media") ? await mediaPeer(!hosted, relayTest) : undefined;
+assert(!controls || (!hosted && process.argv.includes("--media")), "Controls use local media");
+const media = process.argv.includes("--media") ? await mediaPeer(!hosted, relayTest, controls) : undefined;
 const remote = hosted ? await hostedFixture(process.argv[hostedIndex + 1]!) : undefined;
 const emulator = hosted ? undefined : await import("./emulators.ts");
 const { port, owner, post, close, disconnect, reconnect } = remote ?? await emulator!.setup(Date.now, media?.relay);
@@ -50,7 +52,7 @@ async function stopPulse() { clearInterval(pulse); await pulseWork; }
 const status = () => post(controller.token, { action: "status", stationId });
 const send = (message: object) => ({ action: "send", stationId: scope.stationId, message });
 
-async function respond(live = false) {
+async function respond(live = false, ui = false) {
   let session: StationSession | undefined;
   for (let attempt = 0; attempt < 110; attempt++) {
     const feed = await post(station.token, beat);
@@ -61,11 +63,19 @@ async function respond(live = false) {
     }
     if (session && feed.request) {
       const request = decodeMessage(JSON.parse(feed.request));
-      assert(request.type === "request" && request.command.type === (live ? "liveView" : "readStatus"));
+      assert(request.type === "request");
       const status = session.snapshot.status;
+      if (ui && status.liveView) {
+        assert(request.command.type === "switchLens" && request.command.lens === "REAR");
+        const reply = session.handle(request, true, feed.nowMs, () => ({ ...status, lens: "REAR" }));
+        await post(station.token, send(reply));
+        return;
+      }
+      assert(request.command.type === (live ? "liveView" : "readStatus"));
       const reply = session.handle(request, true, feed.nowMs, () => ({ ...status, liveView: live }));
       const sdp = live ? await media!.negotiate(await ice(station.token), feed.offer) : undefined;
       await post(station.token, { ...send(reply), sdp });
+      if (ui) continue;
       return;
     }
     await sleep(250);
@@ -154,7 +164,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     case "/sender":
       await responder;
       if (media?.relay) media.relay.force = input.relay === true;
-      responder = respond(true);
+      responder = respond(true, controls && input.ui === true);
       responder.catch(error => console.error("Sender failed", error.name, typeof error.actual === "number" ? error.actual : ""));
       break;
     case "/live": {
@@ -176,10 +186,41 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       const feed = await status();
       const ack = decodeMessage(JSON.parse(feed.response));
       assert(ack.type === "ack" && ack.snapshot.status.liveView && feed.answer);
-      await media!.sample(feed.answer, relayTest);
+      await media!.sample(feed.answer, relayTest || controls);
+      if (controls) break;
       if (media?.relay?.force) {
         await post(controller.token, { action: "hangup", stationId, sessionId: scope.sessionId });
       }
+      break;
+    }
+    case "/quality":
+      await media!.quality(String(input.name));
+      break;
+    case "/qualityReply":
+      await post(controller.token, { action: "watch", stationId, sessionId: scope.sessionId });
+      return { confirmed: await media!.confirmed(String(input.name), Number(input.height)) };
+    case "/switch": {
+      const feed = await status();
+      const ack = decodeMessage(JSON.parse(feed.response));
+      assert(ack.type === "ack");
+      const recording = ack.snapshot.status.recording;
+      assert(recording?.current);
+      await post(controller.token, { action: "watch", stationId, sessionId: scope.sessionId });
+      await post(controller.token, send({ type: "request", v: 1, scope, requestId: randomUUID(),
+        baseRevision: ack.snapshot.revision, issuedAtMs: feed.nowMs, expiresAtMs: feed.nowMs + 14000,
+        command: { type: "switchLens", lens: input.lens, recordingId: recording.recordingId } }));
+      break;
+    }
+    case "/switched": {
+      const feed = await status();
+      const ack = decodeMessage(JSON.parse(feed.response));
+      assert(ack.type === "ack" && ack.snapshot.status.lens === input.lens);
+      const next = ack.snapshot.status.recording;
+      assert(next?.current && next.completed.length === 1);
+      assert.deepEqual({ ...next, current: next.completed[0], completed: [] }, previousRecording);
+      await sleep(1800);
+      await media!.progress();
+      await post(controller.token, { action: "hangup", stationId, sessionId: scope.sessionId });
       break;
     }
     case "/request": {
@@ -221,7 +262,8 @@ const fixture = createServer(async (req, res) => {
     for await (const chunk of req) body += chunk;
     res.end(JSON.stringify(await handle(req.url!, JSON.parse(body))));
   } catch (error) {
-    console.error("PC fixture failed", req.url, error instanceof Error ? error.name : "unknown");
+    const location = error instanceof Error ? error.stack?.match(/\b(?:media|phone)\.ts:\d+:\d+/)?.[0] : undefined;
+    console.error("PC fixture failed", req.url, error instanceof Error ? error.name : "unknown", location ?? "");
     res.writeHead(500).end();
   }
 });
@@ -241,8 +283,9 @@ try {
   assert(address && typeof address !== "string");
   const args = await phoneProbeArgs({ hosted, relayTest, media: !!media,
     fixturePort: address.port, apiPort: port, mediaPort: media?.port }, reverse);
+  if (controls) args.push("-e", "controls", "true");
   await phone("shell", "am", "force-stop", "com.catcam.station");
-  for (const role of ["controller", "station"]) {
+  for (const role of controls ? ["station", "controller"] : ["controller", "station"]) {
     const pkg = "com.catcam." + role;
     try {
       const runner = role === "station" ? ".StationPairProbe" : "com.catcam.shared.PairProbe";
@@ -260,12 +303,12 @@ try {
   await stopPulse();
   fixture.close();
   fixture.closeAllConnections();
-  await media?.close();
-  await close();
   for (const port of forwards) {
     const mappings = await phone("reverse", "--list");
     if (mappings.includes("tcp:" + port + " tcp:" + port)) {
       await phone("reverse", "--remove", "tcp:" + port);
     }
   }
+  await close();
+  await media?.close();
 }

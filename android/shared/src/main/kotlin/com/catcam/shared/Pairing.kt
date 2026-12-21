@@ -13,7 +13,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -22,9 +21,6 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.*
 import org.json.JSONObject
-import org.webrtc.EglBase
-import org.webrtc.SurfaceViewRenderer
-import org.webrtc.VideoSink
 import java.util.Date
 
 @Composable
@@ -267,60 +263,4 @@ private fun ControllerPairing(api: PairApi) {
             }
         }
     }) { Text("Sign in and request pairing") }
-}
-
-@Composable
-private fun LiveView(api: PairApi, id: String, stop: () -> Unit) {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val renderer = remember { SurfaceViewRenderer(context) }
-    var label by remember { mutableStateOf("Connecting…") }
-    AndroidView(factory = { renderer }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-    Text(label)
-    Button(onClick = stop) { Text("End Live View") }
-    LaunchedEffect(id, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val egl = EglBase.create()
-            renderer.init(egl.eglBaseContext, null)
-            var connected = false
-            try {
-                while (isActive) {
-                    try {
-                        val firstFrame = CompletableDeferred<Unit>()
-                        val sink = VideoSink { frame ->
-                            renderer.onFrame(frame)
-                            firstFrame.complete(Unit)
-                        }
-                        val viewer = Viewer(api, id)
-                        try {
-                            withContext(Dispatchers.IO) { viewer.start(egl.eglBaseContext, sink) }
-                            check(withTimeoutOrNull(10000) { firstFrame.await() } != null)
-                            connected = true
-                            label = "Live View"
-                            while (isActive && withContext(Dispatchers.IO) { viewer.watch() }) delay(3000)
-                        } finally {
-                            withContext(NonCancellable + Dispatchers.IO) { viewer.close() }
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (e is ApiError && e.status == 403) {
-                            label = "Station access denied"
-                            break
-                        }
-                        if (!connected) {
-                            label = "Live View could not start. Check Station access and permissions."
-                            break
-                        }
-                        label = "Live View unavailable. Retrying…"
-                        delay(3000)
-                    }
-                    label = "Reconnecting…"
-                }
-            } finally {
-                renderer.release()
-                egl.release()
-            }
-        }
-    }
 }

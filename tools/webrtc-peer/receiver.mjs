@@ -4,11 +4,24 @@ export function checkProgress(stats, previous) {
 }
 
 // Executed in a fresh, muted, headless Chrome tab. Never request local devices.
-export async function answer(offer, intercom, settings = { iceServers: [] }) {
+export async function answer(offer, intercom, settings = { iceServers: [] }, controls = false) {
     const pc = new RTCPeerConnection({ ...settings, bundlePolicy: 'max-bundle' })
     const iceErrors = []
     pc.onicecandidateerror = event => iceErrors.push(event.errorCode)
     let audio, timer, outbound
+    if (controls) {
+        const channel = pc.createDataChannel('catcam-quality-v1', { negotiated: true, id: 0 })
+        if (offer) {
+            // PC Station fixture deliberately refuses the highest profile.
+            channel.onmessage = ({ data }) => channel.send(['LOW', 'STANDARD'].includes(data) ? data : 'REJECTED')
+        } else {
+            channel.onmessage = ({ data }) => { window.qualityReply = data }
+            window.setQuality = name => {
+                window.qualityReply = null
+                channel.send(name)
+            }
+        }
+    }
     window.endCall = () => {
         clearInterval(timer)
         outbound?.getTracks().forEach(track => track.stop())

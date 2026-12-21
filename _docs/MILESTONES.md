@@ -64,13 +64,13 @@ No milestone requires a second handset, an emulator, mobile data or a timed endu
 
 **Exit M3.** The Realme and authorized PC peer connect directly and through a forced relay. Revoked identities cannot connect. Release builds contain no test shortcut. Document the deployed configuration and how to remove billable resources without exposing credentials.
 
-**Passed 22 December 2026** for the agreed Realme C53 / headless PC scope. Both hosted direct roles passed after correcting the fixture's zero-port ADB forwarding bug; revoked session/ICE requests were denied, release manifests were checked and a deletion-only runtime teardown plan was reviewed without applying it. [Evidence and limits](results/M3-exit.md). M4 has not started.
+**Passed 22 December 2026** for the agreed Realme C53 / headless PC scope. Both hosted direct roles passed after correcting the fixture's zero-port ADB forwarding bug. Revoked session/ICE requests were denied, release manifests were checked and a deletion-only runtime teardown plan was reviewed without applying it. [Evidence and limits](results/M3-exit.md).
 
 ## M4. Complete the two apps
 
 **Requires M3.** Each step adds a complete interaction to the functioning apps. Keep unavailable actions hidden or clearly explained. Use the Realme as Station with scripted PC commands, then run Cat Cam Controller on the Realme against a PC Station fixture to verify the Android UI. Cover only the interactions relevant to each checkpoint.
 
-- [ ] **M4.1 — Live View.** Add quality, audio and camera controls with status and retry behavior. Verify supported settings, rejected changes and continued local file quality.
+- [x] **M4.1 — Live View.** Add quality, audio and camera controls with status and retry behavior. Verify supported settings, rejected changes and continued local file quality. [Realme and PC results](results/M4.md)
 - [ ] **M4.2 — Recording controls.** Expose start, stop, timer, lens switching, space and safety feedback. Verify one user action creates one recording and reconnect displays the correct deadline and clips.
 - [ ] **M4.3 — Recording library.** Browse and preview Station files remotely. Verify interrupted previews, empty storage and access denial. Confirm playback creates no cloud archive.
 - [ ] **M4.4 — Downloads and deletion.** Add manual resumable transfer, integrity checks and confirmed deletion. Test interruption, insufficient space and repeat requests. Verify playback on the Controller and preservation of unrelated files.

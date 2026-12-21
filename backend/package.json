@@ -13,7 +13,8 @@
     "start": "node build/src/server.js",
     "test:firebase": "firebase emulators:exec --only auth,database --project demo-catcam \"node --test test/firebase.integration.ts\"",
     "test:phone": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/phone.ts\"",
-    "test:media": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/phone.ts --media\""
+    "test:media": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/phone.ts --media\"",
+    "test:controls": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/phone.ts --media --controls\""
   },
   "dependencies": {
     "firebase-admin": "14.7.0",

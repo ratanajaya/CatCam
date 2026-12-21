@@ -83,6 +83,12 @@ class Recorder internal constructor(
         return checkNotNull(session)
     }
 
+    @Synchronized fun switchLiveLens(id: UUID?, target: Lens) {
+        val active = state()?.takeIf { it.current != null }
+        require(id == active?.id) { "Recording changed" }
+        if (active == null) select(target) else switchLens(active.id, target)
+    }
+
     @Synchronized fun switchLens(id: UUID, target: Lens): Recording {
         val active = requireNotNull(state())
         require(id == active.id)

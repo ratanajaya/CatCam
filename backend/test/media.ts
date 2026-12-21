@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import type { Relay } from "../src/ice.ts";
 
-export async function mediaPeer(localRelay = true, hostedRelay = false) {
+export async function mediaPeer(localRelay = true, hostedRelay = false, controls = false) {
   const tools = "../../tools/webrtc-peer/";
   const { headless } = await import(tools + "chrome.mjs");
   const { answer, checkProgress } = await import(tools + "receiver.mjs");
@@ -29,7 +29,7 @@ export async function mediaPeer(localRelay = true, hostedRelay = false) {
   async function negotiate(settings: object, offer?: string): Promise<string> {
     await chrome.evaluate("window.endCall?.()");
     start = performance.now();
-    const args = JSON.stringify([offer ?? null, !!offer, settings]);
+    const args = JSON.stringify([offer ?? null, !!offer, settings, controls]);
     return chrome.evaluate("(" + answer.toString() + ")(..." + args + ")");
   }
   async function sample(sdp: string, keepAlive = false) {
@@ -69,5 +69,26 @@ export async function mediaPeer(localRelay = true, hostedRelay = false) {
     relayProcess?.stdin?.end();
     await chrome.close();
   }
-  return { negotiate, sample, close, relay, port, drop, progress };
+  let pendingSize = "";
+  async function quality(name: string) {
+    pendingSize = "";
+    await chrome.evaluate("window.setQuality(" + JSON.stringify(name) + ")");
+  }
+  async function confirmed(name: string, height: number) {
+    const reply = await chrome.evaluate("window.qualityReply");
+    if (!reply) return false;
+    assert.equal(reply, name);
+    const stats = await chrome.evaluate("window.sample()");
+    if (!stats.size || Math.min(...stats.size) !== height) {
+      const size = stats.size?.join("x") ?? "unknown";
+      if (pendingSize !== size) console.log({ waitingFor: height, size, frames: stats.frames });
+      pendingSize = size;
+      return false;
+    }
+    checkProgress(stats, lastStats);
+    lastStats = stats;
+    console.log({ quality: name, size: stats.size, frames: stats.frames });
+    return true;
+  }
+  return { negotiate, sample, close, relay, port, drop, progress, quality, confirmed };
 }
