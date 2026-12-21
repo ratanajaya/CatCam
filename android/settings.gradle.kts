@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "CatCam"
-include(":station", ":controller", ":shared")
+include(":station", ":controller", ":shared", ":station-media")

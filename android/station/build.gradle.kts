@@ -24,4 +24,5 @@ android {
 
 dependencies {
     implementation(project(":shared"))
+    debugImplementation(project(":station-media"))
 }
