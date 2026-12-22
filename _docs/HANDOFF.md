@@ -1,10 +1,8 @@
 # Cat Cam session handoff
 
-**Station v9 is deployed on the Realme C53.** The code pairing service is live. [Realme results](results/Pairing.md) and [owner instructions](OPERATIONS.md#pair-the-galaxy-a26). The signed in-place upgrade kept Device Owner and both media permissions. The same local kiosk PIN and a new recovery code were verified from backup. The Station is locked, dimmed and showing a new eight-digit code. USB and wireless debugging are off.
+**Station v11 and Controller v3 are deployed and connected.** [Realme and Galaxy results](results/Personal.md#video-intercom-on-the-galaxy-a26-and-realme-c53) and [operating guide](OPERATIONS.md). The owner confirmed a moving caller picture on the Realme after the EGL fix. The Realme is locked in 5% standby. USB debugging is enabled on both devices. Never turn it off. Keep both signed apps and their data. Do not repeat provisioning or replace them with debug packages.
 
-**Next** — Install `build/catcam-controller-v2.apk` on the Galaxy A26, enter the displayed digits and tap Pair. No account sign-in, QR, administrator PIN or Station approval is needed. Only the Realme should be managed. A temporary PC paired with the code, retained access across an unattended reboot and received video and audio. Controller unpair and subsequent denial passed. The PC test identity was removed.
-
-Check the Galaxy and Android 16, then confirm framing, temperature, power and Wi-Fi at the final mount. Independent process loss remains unverified as described in [M5](results/M5.md). Do not repeat provisioning or replace signed apps with debug packages.
+**Remaining checks** — Confirm a fresh Live View over mobile data from the final mount, along with framing, power and temperature. Unattended reboot and Wi-Fi recovery passed on Station v10 with a PC. Independent process loss remains unverified as described in [M5](results/M5.md).
 
 **Private files** — The project owner chose ignored, uncommitted local storage under `build/signing/`. The key copies were tested, but losing the Windows profile or PC may lose access to both. Preserve the whole root `build/` folder. Follow [recovery](OPERATIONS.md#keep-recovery-access) for independent backup. Never paste private terminal output in chat.
 

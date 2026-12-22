@@ -1,8 +1,8 @@
 #Requires -Version 7.4
 param(
-    [Parameter(Mandatory)][ValidateSet('Pair','Status','Check','SeedClip','VerifyClip','RemoveClip','InterruptClip','DimOn','DimOff','Forget')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Pair','Retire','Status','Check','SeedClip','VerifyClip','RemoveClip','InterruptClip','DimOn','DimOff','Forget')][string]$Action,
     [ValidateSet('primary','replacement')][string]$Profile = 'primary',
-    [Security.SecureString]$PairingText
+    [string]$Realme
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or $env:FIREBASE_AUTH_EMULATOR_HOST -or $env:FIREBASE_DATABASE_EMULATOR_HOST) {
@@ -33,28 +33,26 @@ function Save-StandbyIdentity([string]$Refresh) {
     } | Export-Clixml -LiteralPath $file
 }
 if ($Action -eq 'Pair') {
-    if (Test-Path -LiteralPath $file) { throw 'Profile exists. Revoke it first or use the other profile.' }
-    $inputCode = if ($PairingText) { $PairingText } else { Read-Host 'Station pairing code' -AsSecureString }
-    $code = [PSCredential]::new('pair', $inputCode).GetNetworkCredential().Password -replace '[\s-]',''
-    if ($code -cnotmatch '^[0-9]{8}$') { throw 'Expected eight digits from the Station' }
-    $new = Invoke-StandbyRequest ($auth + 'signUp?key=' + $config.apiKey) @{ returnSecureToken = $true }
-    $controller = $new.localId
-    $station = $null
-    Save-StandbyIdentity $new.refreshToken
-    try {
-        $paired = Invoke-StandbyRequest ($config.endpoint + '/v1') @{ action='pair'; code=$code } @{
-            Authorization="Bearer $($new.idToken)"
+    if (!$Realme) { throw 'Select the Realme with -Realme' }
+    if (Test-Path -LiteralPath $file) {
+        $prior = Import-Clixml -LiteralPath $file
+        if ($prior.Station -or $prior.Project -cne $config.projectId -or $prior.Endpoint -cne $config.endpoint) {
+            throw 'Profile already configured. Retire it before starting a different test.'
         }
-    } catch {
-        if ($_.Exception.Message -match 'HTTP (400|403|429)') {
-            $null = Invoke-StandbyRequest ($auth + 'delete?key=' + $config.apiKey) @{ idToken=$new.idToken }
-            Remove-Item -LiteralPath $file
-        }
-        throw
+        $controller = $prior.Controller
+        $saved = [PSCredential]::new('peer', $prior.Refresh).GetNetworkCredential().Password
+    } else {
+        $new = Invoke-StandbyRequest ($auth + 'signUp?key=' + $config.apiKey) @{ returnSecureToken = $true }
+        $controller = $new.localId
+        $station = $null
+        $saved = $new.refreshToken
+        Save-StandbyIdentity $saved
     }
-    if ($paired.controllerId -cne $controller -or $paired.stationId -cnotmatch '^[a-zA-Z0-9_-]{1,128}$') { throw 'Pairing mismatch' }
-    $station = $paired.stationId
-    Save-StandbyIdentity $new.refreshToken
+    $station = $controller | node "$root/backend/install.ts" peer $Realme
+    if ($LASTEXITCODE -or $station -cnotmatch '^[a-zA-Z0-9_-]{1,128}$') {
+        throw 'Check installer access. The PC profile is retained for recovery.'
+    }
+    Save-StandbyIdentity $saved
     Write-Output 'Paired. The Station will connect automatically.'
     return
 }
@@ -70,7 +68,10 @@ if ($login.StatusCode -ne 200) { throw 'Device token refresh failed' }
 $session = $login.Content | ConvertFrom-Json
 if ($session.user_id -cne $controller) { throw 'Unexpected PC identity' }
 Save-StandbyIdentity $session.refresh_token
-if ($Action -eq 'Forget') {
+if ($Action -eq 'Retire') {
+    $null = Invoke-StandbyRequest ($config.endpoint + '/v1') @{ action='unpair'; stationId=$station } @{ Authorization="Bearer $($session.id_token)" }
+}
+if ($Action -in 'Forget','Retire') {
     Invoke-StandbyRequest ($config.endpoint + '/v1') @{ action='status'; stationId=$station } @{ Authorization="Bearer $($session.id_token)" } -Revoked
     $null = Invoke-StandbyRequest ($auth + 'delete?key=' + $config.apiKey) @{ idToken=$session.id_token }
     Remove-Item -LiteralPath $file

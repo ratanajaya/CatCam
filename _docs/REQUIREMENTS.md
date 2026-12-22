@@ -45,10 +45,10 @@ Use these names consistently in documentation, UI, architecture and source ident
 
 ## Remote Management and Station Pairing
 
-- Show a numeric pairing code automatically on an unpaired Station. Enter it once on the Controller to pair indefinitely. Require no account sign-in, scan or separate Station approval. Keep communication encrypted and limit access to the paired Controller. Allow explicit unpairing.
+- Connect the single Station and Controller automatically during installation. Require no account sign-in, pairing codes or Station approval. Keep the authorization across calls, reboots, token refresh and outages. Limit access to that Controller and allow deliberate revocation at the Station.
 - Provide Remote Management for supported camera selection, zoom, focus, exposure, flashlight, audio, display and recording settings. Show battery, temperature, storage, network health and diagnostic logs. Support service restart where Android permits.
 - **Dedicate the Realme C53 to Cat Cam Station.** Plan for Android Device Owner provisioning and kiosk mode without root. A factory reset is acceptable if required for enrollment. Preserve any files the owner wants to keep before resetting.
-- **Prioritize unattended recovery.** After reboot, return to a paired, reachable idle state without local interaction. If necessary, allow the Station to run without an Android screen lock PIN. Require an administrator PIN to exit kiosk mode. This offers less protection if someone steals the phone.
+- **Prioritize unattended recovery.** After reboot, return to reachable standby without local interaction. Keep kiosk mode awake. Exit locally by long press and confirmation without a PIN or recovery code. Anyone holding the phone can exit. Leave the Android screen lock choice to the owner.
 - Include speaker and microphone settings, idle display behavior, brightness and connection recovery. Show only capabilities that the active lens and Android build support.
 - Minimize heat, power use and hardware wear. Prefer hardware encoding. Handle network outages, process death and device reboot separately.
 

@@ -75,7 +75,7 @@ export async function setup(clock = Date.now, relay?: Relay) {
     if (server.listening) await disconnect();
     await deleteApp(app);
   }
-  return { port, owner, post, close, auth, disconnect, reconnect };
+  return { app, port, owner, post, close, auth, disconnect, reconnect };
 }
 
 export async function access(path: string, token?: string, write = false) {

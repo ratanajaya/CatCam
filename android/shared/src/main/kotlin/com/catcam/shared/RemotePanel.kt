@@ -13,49 +13,47 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import org.webrtc.EglBase
 import org.webrtc.SurfaceViewRenderer
 import kotlin.math.roundToInt
 
 @Composable
-internal fun StationScreen(display: StationDisplay, administratorOpen: Boolean = false, administer: (() -> Unit)? = null) {
+internal fun StationScreen(display: StationDisplay?, dedicated: Boolean = false, confirming: Boolean = false, exit: (() -> Unit)? = null) {
     val context = LocalContext.current
     val window = checkNotNull(androidx.activity.compose.LocalActivity.current).window
     val brightness = when {
-        administratorOpen -> -1
+        confirming -> -1
+        display == null -> 5
         display.dimIdle && !display.live -> 5
         else -> display.brightness
     }
-    val dim = display.dimIdle
-    DisposableEffect(brightness, dim) {
+    val keepAwake = dedicated || display?.dimIdle == true || display?.caller == true
+    DisposableEffect(brightness, keepAwake) {
         val original = window.attributes.screenBrightness
         window.attributes = window.attributes.apply { screenBrightness = if (brightness < 0) -1f else brightness / 100f }
-        if (display.dimIdle) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (keepAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window.attributes = window.attributes.apply { screenBrightness = original }
-            if (dim) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (keepAwake) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
-    if (display.caller && !administratorOpen) {
+    if (display?.caller == true && !confirming) {
         Dialog({}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false,
             usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            val renderer = remember { SurfaceViewRenderer(context) }
-            DisposableEffect(renderer) {
-                val egl = EglBase.create()
-                renderer.init(egl.eglBaseContext, null)
+            val renderer = remember(context) { SurfaceViewRenderer(context) }
+            DisposableEffect(renderer, display) {
+                // An unrelated EGL root can swap black frames while reporting normal FPS.
+                // The media engine owns the root and outlives the call dialog.
+                renderer.init(display.decoderContext, null)
                 display.attach(renderer)
                 onDispose {
                     display.attach(null)
                     renderer.release()
-                    egl.release()
                 }
             }
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 AndroidView({ renderer }, Modifier.fillMaxSize())
-                if (administer != null) {
-                    TextButton(onClick = administer, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding()) {
-                        Text("Administrator")
-                    }
+                if (dedicated && exit != null) {
+                    ExitGesture(Modifier.align(Alignment.TopEnd).safeDrawingPadding(), exit)
                 }
                 Text("Intercom active", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter)
                     .safeDrawingPadding().background(Color.Black).padding(12.dp))
@@ -111,7 +109,7 @@ internal fun RemotePanel(health: Health?, enabled: Boolean, submit: (Change) -> 
     adjust(Setting.BRIGHTNESS, "Display brightness %", health.brightness.takeIf { it > 0 } ?: 50, 5, 100)
     if (health.brightness < 0) Text("Using system brightness")
     else TextButton(enabled = enabled, onClick = { send(Setting.BRIGHTNESS, -1) }) { Text("Use system brightness") }
-    toggle(Setting.DIM_IDLE, "Keep screen dim between views", health.dimIdle)
+    toggle(Setting.DIM_IDLE, "Dim screen between views", health.dimIdle)
     HorizontalDivider()
     Text("Recent Station events", style = MaterialTheme.typography.titleMedium)
     health.events.asReversed().forEach { Text(timestamp(it.at) + " · " + it.event.name.lowercase()) }

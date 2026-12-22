@@ -17,7 +17,7 @@ For local deployment preparation, run `./tools/check-deployment.ps1 -WithFirebas
 
 **Hosted checks are separate and explicit.** With authorized ADC credentials, use `node test/hosted.ts --run-hosted ../build/hosted-client.json` from `backend/`. This creates fresh anonymous identities and removes their own records afterward; never replace emulator configuration with hosted values. The locally ignored client JSON contains `projectId`, `endpoint`, `apiKey` and `databaseUrl`. `node tools/check-turn.mjs <relay-ip>` checks UDP/TCP listeners and unauthenticated allocation denial only. See [actual deployment results and limits](results/M3-hosted.md). Neither command proves phone media or full relay operation.
 
-**Hosted direct media** uses disposable identities and code pairing. Run `node test/standby.integration.ts --run-hosted ../build/hosted-client.json` from `backend/` for two muted headless peers. To test debug APKs on an unprovisioned test device use `node test/phone.ts --media --hosted ../build/hosted-client.json` with temporary camera and microphone access. Never replace the deployed signed Station with a debug package. Restore temporary permissions afterward. The [M3.5b evidence](results/M3-direct.md) predates the code flow.
+**Hosted direct media** uses disposable devices and the same owner authorization transaction as the installer. Run `node test/standby.integration.ts --run-hosted ../build/hosted-client.json` from `backend/` for two muted headless peers. Legacy code tests remain in the debug-only fixture. Never replace a signed Station with a debug package.
 
 Both hosted modes forward only the private coordination fixture. API/Auth emulator forwarding belongs only to local tests; the hosted fixture's unused API port is zero and must never be passed to ADB reverse. `Invalid destination port: '0'` indicates this mode-selection regression, rather than loss of device shell access. See [diagnosis and final M3 checks](results/M3-exit.md).
 
@@ -39,7 +39,7 @@ Use the supplied Microsoft OpenJDK 21 at `C:\Users\fakew\AppData\Local\Android\j
 
 ### Owner setup and device checks
 
-**Owner setup.** Enable Developer options on the Realme C53 only. Approve [wireless ADB pairing](https://developer.android.com/tools/adb) on trusted Wi-Fi or use USB with an ARM64-compatible driver. Verify the model, Android build, camera permissions, available storage and supported CPU architectures. Disable debugging after deployment.
+**Owner setup.** Enable Developer options on the Realme C53 only. Approve [wireless ADB pairing](https://developer.android.com/tools/adb) on trusted Wi-Fi or use USB with an ARM64-compatible driver. Verify the model, Android build, camera permissions, available storage and supported CPU architectures. Leave USB debugging enabled after deployment.
 
 **Build check.** Build two independently installable debug APKs, install both on the Realme under different application IDs, launch them one at a time and load the selected WebRTC Android library. Check resource compilation, signing, native libraries and [16 KB page compatibility](https://developer.android.com/guide/practices/page-sizes). Repeat packaging with release optimization before deployment. Add an NDK toolchain only if a required native component cannot be supplied as a prebuilt Android library.
 
@@ -155,7 +155,7 @@ Build the configured APKs with the [Gradle check](#repeatable-build-checks) in o
 
 The default runs both roles in order. Use `-Role station` or `-Role controller` for affected reruns, omitting `-Install` when the APK already matches. `-Scenario monitor` limits the run to the earlier monitoring flows. `-Scenario features` keeps their recording and reconnection prerequisites and skips the Station quality sweep. The wrapper passes the filters to `npm run test:controls` via CATCAM_ROLE and CATCAM_SCENARIO.
 
-- The Station begins with an empty test library. Exercise front settings and rejections, a timed call, mute and hangup under recording, and rear focus and torch. Download the front clip, check both tone intervals and exclude the magenta caller pattern. Interrupt a second call and a partially transferred timer clip. Reconnect by relay, check the recording state, resume the file, verify both hashes, delete just the timer clip and restart the connection.
+- The Station begins with an empty test library. Exercise front settings and rejections, a timed call, mute and hangup under recording, and rear focus and torch. Check that the debug renderer samples the magenta caller pattern. Counting frames cannot detect a black rendered image. Download the front clip, check both tone intervals and exclude the magenta caller pattern. Interrupt a second call and a partially transferred timer clip. Reconnect by relay, check the recording state, resume the file, verify both hashes, delete just the timer clip and restart the connection.
 - The Controller uses a generated MP4. Interrupt a preview, simulate low space, pause a download, resume over a new peer and play it locally. Drive the production screens for video and voice calls, health, preview, download, cancellation and confirmed deletion. Recheck the original Live View and recording scenarios.
 - Check the final app permission states, `adb -s $phone reverse --list`, and each app's test cache with `run-as`. Test directories are `cache/live-test` on the Station and `cache/controller-test` on the Controller. A crash can skip instrumentation cleanup. Inspect leftovers and remove only the affected run's UUID directory. Never clear app data.
 
@@ -274,7 +274,7 @@ Use the Windows PC and Realme C53 throughout development. The Galaxy A26 remains
 
 **Separate setup from media.** For M1–M2, exchange session descriptions and network candidates using a debug-only path such as ADB port forwarding to a local helper. Let WebRTC carry media over the network. Keep that helper out of the release APKs. The product still requires internet access for session setup. For M3–M5 use the same authorized network paths as the apps. Verify the PC can receive the selected codec before attributing a failed session to the Realme.
 
-**Use real authorization from M3.** Give the peer its own revocable test identity with the same rules as the role it exercises. Use the Station's single-use numeric code. For the reverse test, pass the PC Station's code through the private fixture. Verify that the code disappears and the pairing survives hangup. Never add a release bypass, embed administrator credentials or automate the user's desktop.
+**Use real authorization.** Follow the [operating guide](OPERATIONS.md) to authorize the headless PC against the signed Station and retire it before Galaxy validation. For earlier debug-only roles the private fixture still tests the legacy code protocol. Never embed administrator credentials or automate the desktop.
 
 **Avoid resource conflicts.** Stop the other app before switching roles. Keep app data and test identities separate. Complete Controller checks before M5. After kiosk enrollment, keep the Realme in the Station role. Run Controller regression tests on the PC with the build and unit tests. If a later change needs an Android Controller rerun, record the gap until a planned maintenance window.
 
@@ -309,6 +309,10 @@ Start a timed Local Recording, switch cameras and disconnect the Controller. Che
 
 ### Video Intercom
 
+On the signed pair, start Live View on the Galaxy, choose Intercom and tap Start Video Intercom. Confirm that the Realme shows a moving picture from the Galaxy front camera. Hang up, verify the Station returns to Live View, and repeat the call in the same session.
+
+For an isolated display regression check, build `:controller:assembleDebug` with `-PdisplayProbe=true`. Confirm the APK ID is `com.catcam.controller.displayprobe` and it is absent on the test device before installing alongside the signed Controller. Run `adb -s $galaxy shell am instrument -w -e displayOnly true com.catcam.controller.displayprobe/com.catcam.shared.PairProbe`. Expect `renderedMagenta=true`. As a negative control, add `-e unsharedControl true` before the component name. The old context setup should fail with `renderedMagenta=false`. Remove only the temporary displayprobe package afterward. No media permissions are needed for this check.
+
 While recording on the Realme, start Video Intercom. Send a known video and voice sample from the PC and capture room audio on the Station. End the call normally, then repeat with a dropped connection. Play back the clips to check that both sides are audible and recording continues after the call. Test muting and voice-only mode where available.
 
 ### Google Cloud and privacy
@@ -321,7 +325,7 @@ Verify expired pairing codes, wrong Station IDs, revoked devices, stale commands
 
 ### Unattended deployment
 
-Back up anything needed from the Realme C53 before enrollment. Test the [dedicated Home app and lock task configuration](https://developer.android.com/work/dpc/dedicated-devices/cookbook), administrator exit and physical recovery path. Keep personal accounts off the Station. Verify that release signing keys are backed up for future updates.
+Back up wanted data before enrollment. Check the signed APKs and key backups. Test a short tap, hold and cancel, timeout, hold and confirm, and reactivation. Check the same exit during Intercom, offline and after a reboot. Confirm no kiosk credentials or pairing screens appear.
 
 Test screen off and dimmed kiosk operation separately. Use a visible Station activity when starting camera or microphone capture where required by [Android foreground service rules](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start). Check Realme battery restrictions. Test loss of Wi-Fi, process death, force-stop and reboot separately. Record which cases recover automatically and which require local action.
 

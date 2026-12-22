@@ -53,6 +53,12 @@ open class PairProbe : Instrumentation() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         hostActivity = host as PairProbeActivity
         val result = runCatching {
+            if (args.getString("displayOnly") == "true") {
+                step = "render shared texture"
+                displayProbe(args.getString("unsharedControl") == "true")
+                measurements = "renderedMagenta=true"
+                return@runCatching
+            }
             if (args.getString("deniedOnly") == "true") {
                 check(targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PERMISSION_DENIED)
                 if (targetContext.packageName == "com.catcam.station") {
@@ -163,6 +169,74 @@ open class PairProbe : Instrumentation() {
 
     protected open fun counters(source: StationMedia) = 0 to 0
 
+    // Simulate the decoder's external texture without camera access or a server.
+    private fun displayProbe(unsharedControl: Boolean) {
+        val root = EglBase.create()
+        // Optional negative control reproduces v10's unrelated display root.
+        val separate = if (unsharedControl) EglBase.create() else null
+        val display = StationDisplay((separate ?: root).eglBaseContext)
+        val helper = checkNotNull(org.webrtc.SurfaceTextureHelper.create("Test caller", root.eglBaseContext))
+        helper.setTextureSize(320, 180)
+        val surface = android.view.Surface(helper.surfaceTexture)
+        try {
+            helper.startListening(display.video)
+            runOnMainSync {
+                display.caller = true
+                hostActivity.setContent { MaterialTheme { StationScreen(display) } }
+            }
+            waitForIdleSync()
+            fun draw() {
+                val canvas = surface.lockCanvas(null)
+                canvas.drawColor(android.graphics.Color.MAGENTA)
+                surface.unlockCanvasAndPost(canvas)
+            }
+            repeat(8) { draw(); Thread.sleep(100) }
+            checkCallerPicture { draw() }
+        } finally {
+            helper.stopListening()
+            runOnMainSync { display.caller = false }
+            waitForIdleSync()
+            surface.release()
+            helper.dispose()
+            separate?.release()
+            root.release()
+        }
+    }
+
+    // receiver.mjs sends a magenta canvas with a moving cyan stripe. A decoder
+    // frame count alone also passes when GL cannot sample the decoder texture.
+    private fun checkCallerPicture(requestFrame: () -> Unit = {}) {
+        val result = CompletableFuture<Boolean>()
+        runOnMainSync {
+            fun find(view: android.view.View): org.webrtc.SurfaceViewRenderer? {
+                if (view is org.webrtc.SurfaceViewRenderer && view.isShown) return view
+                if (view is android.view.ViewGroup) {
+                    for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+                }
+                return null
+            }
+            val renderer = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                .firstNotNullOfOrNull(::find)
+            checkNotNull(renderer).addFrameListener({ frame ->
+                try {
+                    val colors = IntArray(frame.width * frame.height)
+                    frame.getPixels(colors, 0, frame.width, 0, 0, frame.width, frame.height)
+                    val magenta = colors.count {
+                        android.graphics.Color.red(it) > 180 && android.graphics.Color.green(it) < 80 &&
+                            android.graphics.Color.blue(it) > 180
+                    }
+                    result.complete(magenta > colors.size / 2)
+                } finally {
+                    frame.recycle()
+                }
+            }, 0.125f)
+        }
+        requestFrame()
+        val visible = result.get(3, SECONDS)
+        measurements += "renderedMagenta=$visible "
+        check(visible) { "Caller test picture did not render" }
+    }
+
     private fun call(link: StationLink, source: StationMedia, loss: Boolean) {
         fun enable(value: Boolean) {
             val body = JSONObject().put("enabled", value)
@@ -177,6 +251,7 @@ open class PairProbe : Instrumentation() {
         val (frames, blocks) = counters(source)
         measurements += "caller=$frames/$blocks "
         check(frames > 0 && blocks > 0)
+        checkCallerPicture()
         if (!loss) {
             peer("mute", JSONObject().put("muted", true))
             Thread.sleep(700)
@@ -574,8 +649,7 @@ open class PairProbe : Instrumentation() {
     private fun controller(api: PairApi, host: PairProbeActivity) {
         val fixture = peer("challenge")
         step = "pair by code"
-        val displayed = PairCode.display(fixture.getString("code"))
-        val claim = api.pair(checkNotNull(PairCode.input(displayed)))
+        val claim = api.call("pair", JSONObject().put("code", fixture.getString("code")))
         val stationId = claim.getString("stationId")
         check(stationId == fixture.getString("stationId"))
         peer("confirm", claim)

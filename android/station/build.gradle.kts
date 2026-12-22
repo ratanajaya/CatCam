@@ -10,7 +10,7 @@ android {
         applicationId = "com.catcam.station"
         minSdk = 29
         targetSdk = 37
-        versionCode = providers.gradleProperty("stationVersion").orElse("9").get().toInt().also {
+        versionCode = providers.gradleProperty("stationVersion").orElse("11").get().toInt().also {
             require(it in 2..2_100_000_000)
         }
         versionName = "0.2.$versionCode"

@@ -53,12 +53,12 @@ internal class DeviceIdentity(context: Context, private val alias: String) {
         return generator.generateKey()
     }
 
-    fun save(token: String) {
+    fun save(token: String, uid: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         check(cipher.iv.size == 12)
         val value = Base64.encodeToString(cipher.iv + cipher.doFinal(token.toByteArray()), Base64.NO_WRAP)
-        check(prefs.edit().putString("refresh", value).commit())
+        check(prefs.edit().putString("refresh", value).putString("uid", uid).commit())
     }
 
     fun load(): String? {
@@ -87,7 +87,7 @@ internal class PairApi(
     private fun login(action: String, body: JSONObject) =
         postJson("$accounts/v1/accounts:$action?key=$apiKey", body.put("returnSecureToken", true))
 
-    @Synchronized private fun deviceToken(): String {
+    @Synchronized internal fun deviceToken(): String {
         val now = SystemClock.elapsedRealtime()
         cached?.takeIf { now < validUntil }?.let { return it }
         val saved = identity.load()
@@ -97,18 +97,31 @@ internal class PairApi(
             val form = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(saved, "UTF-8")
             postJson("$refresh/v1/token?key=$apiKey", JSONObject(), form = form)
         }
-        identity.save(result.getString(if (saved == null) "refreshToken" else "refresh_token"))
+        identity.save(result.getString(if (saved == null) "refreshToken" else "refresh_token"),
+            result.getString(if (saved == null) "localId" else "user_id"))
         val token = result.getString(if (saved == null) "idToken" else "id_token")
         cached = token
         validUntil = now + 50 * 60_000
         return token
     }
 
-    fun call(action: String, data: JSONObject = JSONObject()) =
-        postJson("$endpoint/v1", data.put("action", action), deviceToken())
+    fun call(action: String, data: JSONObject = JSONObject()): JSONObject {
+        val body = data.put("action", action)
+        return authenticated(::deviceToken, { rejected ->
+            synchronized(this) { if (cached == rejected) cached = null }
+        }) { token -> postJson("$endpoint/v1", body, token) }
+    }
+}
 
-    fun pair(code: String): JSONObject {
-        require(PairCode.input(code) == code && code.length == PairCode.LENGTH)
-        return call("pair", JSONObject().put("code", code))
+// The service returns 401 before processing the operation. Never replay an
+// ambiguous write after a timeout, or retry an authorization denial as a new user.
+internal fun <T> authenticated(token: () -> String, invalidate: (String) -> Unit, send: (String) -> T): T {
+    val first = token()
+    return try {
+        send(first)
+    } catch (e: ApiError) {
+        if (e.status != 401) throw e
+        invalidate(first)
+        send(token())
     }
 }

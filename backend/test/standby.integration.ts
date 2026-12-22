@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
+import { readFileSync } from "node:fs";
+import { initializeApp, deleteApp } from "firebase-admin/app";
+import { authorize } from "../install.ts";
 import { hostedFixture } from "./hosted-fixture.ts";
 import { mediaPeer } from "./media.ts";
 import { receiveStandby } from "./standby-cli.ts";
@@ -15,9 +18,15 @@ try {
   const station = await device();
   const controller = await device();
   const post = (body: object) => service.post(station.token, body);
-  const { stationId, code } = await post({ action: "issueCode" });
-  const paired = await service.post(controller.token, { action: "pair", code });
-  assert(paired.stationId === stationId);
+  const stationId = station.uid;
+  if ("app" in service) {
+    await authorize(service.app, stationId, controller.uid);
+  } else {
+    const config = JSON.parse(readFileSync(process.argv[3]!, "utf8"));
+    const app = initializeApp({ projectId: config.projectId, databaseURL: config.databaseUrl });
+    try { await authorize(app, stationId, controller.uid); }
+    finally { await deleteApp(app); }
+  }
   assert((await post({ action: "inspect" })).controllerId === controller.uid);
   const beat = { action: "heartbeat", connectionId: randomUUID() };
   await post(beat);

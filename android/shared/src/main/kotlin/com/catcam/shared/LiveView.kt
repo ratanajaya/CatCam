@@ -233,7 +233,7 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
                         val denied = e is ApiError && e.status == 403
                         if (denied || !connected) {
                             connected = false
-                            label = if (denied) "Station access denied. Check pairing."
+                            label = if (denied) "Access denied. Your Station is still saved."
                                 else "Live View could not start. Check the connection and Station permissions."
                             failed = true
                             retry.receive()

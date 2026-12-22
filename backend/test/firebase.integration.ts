@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { mkdtempSync, unlinkSync, rmdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { stationAddress, authorize, finishInstallation, installationReply } from "../install.ts";
 import { access, device, setup } from "./emulators.ts";
 
 test("one code, one Controller, durable pairing until explicit unpair", async t => {
@@ -203,4 +207,61 @@ test("scoped pairing, rules and command delivery", async t => {
   assert.equal(await access(feed, controller.token), 401);
   await auth.updateUser(station.uid, { disabled: true });
   await post(station.token, { action: "inspect" }, 401);
+});
+
+test("personal installation survives travel and never takes over another Controller", async t => {
+  let now = Date.now();
+  const { app, post, close, owner, disconnect, reconnect } = await setup(() => now);
+  t.after(close);
+  const [station, phone, other] = await Promise.all([device(), device(), device()]);
+  const stationId = station.uid;
+  const dir = mkdtempSync(join(tmpdir(), "catcam-address-"));
+  const file = join(dir, "station.json");
+  assert.throws(() => stationAddress(file, "demo-catcam"));
+  stationAddress(file, "demo-catcam", stationId);
+  t.after(() => { unlinkSync(file); rmdirSync(dir); });
+  assert.throws(() => stationAddress(file, "other"));
+  assert.throws(() => stationAddress(file, "demo-catcam", other.uid));
+  const address = stationAddress(file, "demo-catcam");
+  assert.equal(address, stationId);
+  const install = (uid: string) => authorize(app, address, uid);
+  await assert.rejects(install(stationId));
+  await assert.rejects(install("missing"));
+  await assert.rejects(install((await owner()).uid));
+  const previous = await post(station.token, { action: "issueCode" });
+  // Simulate losing the USB connection between committing the grant and saving the ID.
+  const save = (target: string, uid: string) =>
+    installationReply(`Broadcast completed: result=0, data="catcam/${uid}/${target}"`);
+  const fresh = { uid: phone.uid };
+  const saved = { ...fresh, current: stationId };
+  assert.equal(installationReply("Broadcast completed: result=0"), null);
+  await assert.rejects(finishInstallation(app, address, fresh, false, () => null), /Retry/);
+  await finishInstallation(app, address, fresh, false, save);
+  await finishInstallation(app, address, saved, false, save);
+  await assert.rejects(finishInstallation(app, address, { ...fresh, current: other.uid }, false, save));
+  const inspect = () => post(station.token, { action: "inspect" });
+  const status = { action: "status", stationId };
+  const beat = () => post(station.token, { action: "heartbeat", connectionId: randomUUID() });
+  assert.equal((await inspect()).controllerId, phone.uid);
+  await post(other.token, { action: "pair", code: previous.code }, 403);
+  await post(other.token, status, 403);
+  const first = await beat();
+  await install(phone.uid);
+  await assert.rejects(install(other.uid));
+  assert.equal((await post(phone.token, status)).connectionId, first.connectionId);
+  await disconnect();
+  now += 8 * 86_400_000;
+  await reconnect();
+  assert.equal((await post(phone.token, status)).online, false);
+  const restart = await beat();
+  assert.equal((await post(phone.token, status)).connectionId, restart.connectionId);
+  await post(station.token, { action: "revoke", controllerId: phone.uid });
+  await post(phone.token, status, 403);
+  await post(other.token, { action: "pair", code: previous.code }, 403);
+  await assert.rejects(finishInstallation(app, address, saved, false, save), /removed/);
+  await finishInstallation(app, address, saved, true, save);
+  await post(station.token, { action: "revoke", controllerId: phone.uid });
+  await install(other.uid);
+  await post(phone.token, status, 403);
+  assert.equal((await inspect()).controllerId, other.uid);
 });

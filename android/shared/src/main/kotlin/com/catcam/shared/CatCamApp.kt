@@ -7,6 +7,8 @@ import android.util.Log
 import org.webrtc.PeerConnectionFactory
 
 open class CatCamApp : Application() {
+    internal val deviceApi by lazy { PairApi(DeviceIdentity(this, "catcam-device")) }
+
     open fun stationPolicy(activity: android.app.Activity): StationPolicy? = null
     open fun stationMedia(): StationMedia? = null
 

@@ -26,6 +26,11 @@ internal class DedicatedStation(private val activity: Activity) : StationPolicy 
     private val manager = activity.getSystemService(ActivityManager::class.java)
     private val keyguard = activity.getSystemService(KeyguardManager::class.java)
     private val prefs = activity.getSharedPreferences("station-mode", Context.MODE_PRIVATE)
+    init {
+        // Retire only the old PIN and recovery verifiers and their lockout state.
+        activity.deleteSharedPreferences("station-admin")
+    }
+
     override val enrolled get() = policy.isDeviceOwnerApp(name) && policy.isAdminActive(admin)
     override val locked get() = prefs.getBoolean("dedicated", false)
     override val ready get() = Build.MODEL == "RMX3760" && enrolled && !keyguard.isDeviceLocked &&

@@ -27,7 +27,8 @@ data class CameraSettings(
     val torch: Boolean, val infinity: Boolean
 )
 
-class StationDisplay {
+// Hardware-decoded frames carry texture IDs owned by the Station decoder's EGL share group.
+class StationDisplay(internal val decoderContext: org.webrtc.EglBase.Context) {
     var caller by mutableStateOf(false)
     var brightness by mutableStateOf(-1)
     var dimIdle by mutableStateOf(false)

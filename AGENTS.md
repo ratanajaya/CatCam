@@ -12,6 +12,8 @@ Use connected Android devices for Cat Cam development and testing without asking
 
 Select the intended device explicitly. Preserve existing pairing data and recordings. Restore temporary permission changes and remove test clips and ADB forwards after each run.
 
+Never turn off USB debugging on either Cat Cam phone. Leave it enabled after tests, upgrades and handover.
+
 ## Desktop
 
 Keep the PC desktop available during tests. Ask before taking desktop focus or controlling the PC mouse or keyboard.

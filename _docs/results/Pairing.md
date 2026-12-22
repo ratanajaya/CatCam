@@ -1,6 +1,6 @@
 # Pair once by code
 
-22 December 2026. This change follows [the Station v8 deployment](M5.md) in the working tree based on `f7c5f0f`. The owner requested one code and a lasting pairing. See [the operating guide](../OPERATIONS.md#pair-the-galaxy-a26).
+22 December 2026. This change follows [the Station v8 deployment](M5.md) in the working tree based on `f7c5f0f`. The owner requested one code and a lasting pairing. This flow was superseded by [personal installation](Personal.md).
 
 ## Current behavior
 
