@@ -45,7 +45,7 @@ Use these names consistently in documentation, UI, architecture and source ident
 
 ## Remote Management and Station Pairing
 
-- Secure Station Pairing and encrypt communication. Limit access to authorized Controllers.
+- Show a numeric pairing code automatically on an unpaired Station. Enter it once on the Controller to pair indefinitely. Require no account sign-in, scan or separate Station approval. Keep communication encrypted and limit access to the paired Controller. Allow explicit unpairing.
 - Provide Remote Management for supported camera selection, zoom, focus, exposure, flashlight, audio, display and recording settings. Show battery, temperature, storage, network health and diagnostic logs. Support service restart where Android permits.
 - **Dedicate the Realme C53 to Cat Cam Station.** Plan for Android Device Owner provisioning and kiosk mode without root. A factory reset is acceptable if required for enrollment. Preserve any files the owner wants to keep before resetting.
 - **Prioritize unattended recovery.** After reboot, return to a paired, reachable idle state without local interaction. If necessary, allow the Station to run without an Android screen lock PIN. Require an administrator PIN to exit kiosk mode. This offers less protection if someone steals the phone.

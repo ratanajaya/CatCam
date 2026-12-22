@@ -72,7 +72,23 @@ async function main() {
     });
     assert.equal(refreshed.status, 200, "Device token refresh");
     assert.equal((await refreshed.json()).user_id, station.localId);
-    console.log("Hosted sign-in, challenge, authorization, database rules and token refresh passed");
+    const controller = await account();
+    const issued = await post({ action: "issueCode" }, 200, station.idToken);
+    assert(/^[0-9]{8}$/.test(issued.code));
+    assert.equal(await access("pairing", stranger.idToken), 401);
+    const pair = { action: "pair", code: issued.code };
+    const paired = await post(pair, 200, controller.idToken);
+    assert(paired.stationId === station.localId && paired.controllerId === controller.localId);
+    await post(pair, 403, stranger.idToken);
+    const current = await post({ action: "inspect" }, 200, station.idToken);
+    assert(!current.code && current.controllerId === controller.localId);
+    await post({ action: "heartbeat", connectionId: randomUUID() }, 200, station.idToken);
+    const status = { action: "status", stationId: station.localId };
+    assert((await post(status, 200, controller.idToken)).online);
+    await post({ action: "unpair", stationId: station.localId }, 200, controller.idToken);
+    await post(status, 403, controller.idToken);
+    await post(pair, 403, controller.idToken);
+    console.log("Hosted pairing, replay denial, unpair, rules, legacy compatibility and refresh passed");
   } finally {
     // Administrator credentials remove only these fresh database nodes. Each
     // identity deletes itself. No grants or verified owners are forged.

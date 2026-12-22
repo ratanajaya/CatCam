@@ -8,6 +8,8 @@ import java.time.Duration
 import java.util.UUID
 
 class StationPairProbe : PairProbe() {
+    override fun counters(source: StationMedia) = (source as CameraMedia).let { it.callerFrames to it.callerAudio }
+
     override fun withRecording(block: (StationMedia) -> Unit) {
         val directory = File(targetContext.cacheDir, "live-test/${UUID.randomUUID()}")
         CameraMedia(targetContext, directory).use { source ->
@@ -21,7 +23,7 @@ class StationPairProbe : PairProbe() {
                 } else check(recording == current)
                 val clips = source.recorder.stop(current.id).completed
                 check(clips.size == if (controls) 2 else 1)
-                check(directory.listFiles()?.size == if (controls) 3 else 1)
+                check(directory.listFiles()?.size == if (extended) 2 else if (controls) 3 else 1)
                 for (clip in clips) {
                     check(clip.file.length() > 0)
                     val retriever = MediaMetadataRetriever()

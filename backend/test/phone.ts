@@ -13,9 +13,14 @@ import { phoneProbeArgs } from "./phone-options.ts";
 
 const exec = promisify(execFile);
 const controls = process.argv.includes("--controls");
+const roleFilter = controls ? process.env.CATCAM_ROLE ?? "both" : "both";
+const scenario = controls ? process.env.CATCAM_SCENARIO ?? "all" : "monitor";
+assert(["both", "station", "controller"].includes(roleFilter));
+assert(["all", "monitor", "features"].includes(scenario));
+const extended = controls && scenario !== "monitor";
 async function adb(...args: string[]) {
   try {
-    return (await exec("adb", args, { windowsHide: true, timeout: controls || process.argv.includes("--relay") ? 180_000 : 60_000 })).stdout;
+    return (await exec("adb", args, { windowsHide: true, timeout: controls || process.argv.includes("--relay") ? 360_000 : 60_000 })).stdout;
   } catch {
     throw new Error("ADB failed. Check the authorized Realme connection and platform-tools.");
   }
@@ -33,9 +38,8 @@ assert(!controls || (!hosted && process.argv.includes("--media")), "Controls use
 const media = process.argv.includes("--media") ? await mediaPeer(!hosted, relayTest, controls) : undefined;
 const remote = hosted ? await hostedFixture(process.argv[hostedIndex + 1]!) : undefined;
 const emulator = hosted ? undefined : await import("./emulators.ts");
-const { port, owner, post, close, disconnect, reconnect } = remote ?? await emulator!.setup(Date.now, media?.relay);
+const { port, post, close, disconnect, reconnect } = remote ?? await emulator!.setup(Date.now, media?.relay);
 const device = remote?.device ?? emulator!.device;
-const account = await owner();
 const station = await device();
 const controller = await device();
 const beat = { action: "heartbeat", connectionId: randomUUID() };
@@ -56,7 +60,7 @@ let uiRecording: Status["recording"];
 let uiStarts = 0;
 async function respond(live = false, ui = false) {
   let session: StationSession | undefined;
-  for (let attempt = 0; attempt < (ui ? 300 : 110); attempt++) {
+  for (let attempt = 0; attempt < (ui ? 700 : 110); attempt++) {
     const feed = await post(station.token, beat);
     if (feed.sessionId && feed.sessionId !== scope.sessionId) {
       scope.sessionId = feed.sessionId;
@@ -71,6 +75,15 @@ async function respond(live = false, ui = false) {
       const status = session.snapshot.status;
       if (ui && status.liveView) {
         const cmd = request.command;
+        if (cmd.type === "intercom" || cmd.type === "deleteClip") {
+          if (cmd.type === "deleteClip") await media!.deleteSample(cmd.recordingId, cmd.clipId);
+          const reply = session.handle(request, true, feed.nowMs, () => ({
+            ...status, intercom: cmd.type === "intercom" ? cmd.enabled : status.intercom,
+          }));
+          assert.equal(reply.type, "ack");
+          await post(station.token, send(reply));
+          continue;
+        }
         if (cmd.type === "startRecording") {
           assert.equal(++uiStarts, 1);
           assert.equal(cmd.durationMs, 300000);
@@ -94,7 +107,10 @@ async function respond(live = false, ui = false) {
         const reply = session.handle(request, true, feed.nowMs, () => next);
         assert.equal(reply.type, "ack");
         await post(station.token, send(reply));
-        if (cmd.type === "stopRecording") return;
+        if (cmd.type === "stopRecording") {
+          keepAlive(() => post(station.token, beat));
+          return;
+        }
         continue;
       }
       assert(request.command.type === (live ? "liveView" : "readStatus"));
@@ -141,8 +157,72 @@ async function liveCommand(command: Command, duplicate = false) {
   if (duplicate) await post(controller.token, body);
 }
 
+const watch = () => post(controller.token, { action: "watch", stationId, sessionId: scope.sessionId });
+
 async function handle(path: string, input: Record<string, string | boolean>) {
   switch (path) {
+    case "/caller": {
+      const stats = await media!.inbound();
+      if (!stats.frames || !stats.samples || !(stats.energy > 0)) return { ready: false };
+      console.log({ callerFrames: stats.frames, callerSamples: stats.samples, callerAudio: stats.energy > 0 });
+      return { ready: true };
+    }
+    case "/call":
+      await liveCommand({ type: "intercom", enabled: !!input.enabled });
+      break;
+    case "/calling": {
+      const ack = decodeMessage(JSON.parse((await status()).response));
+      assert(ack.type === "ack" && ack.snapshot.status.intercom === input.enabled);
+      assert.deepEqual(ack.snapshot.status.recording, previousRecording);
+      await media!.mute(!input.enabled);
+      break;
+    }
+    case "/mute":
+      await media!.mute(!!input.muted);
+      break;
+    case "/health": {
+      await watch();
+      const report = await media!.health();
+      if (!report || report.camera?.lens !== input.lens) return { ready: false };
+      assert(report.battery >= 0 && report.battery <= 100 && report.thermal >= 0 && report.freeBytes > 0);
+      assert(Math.abs(report.lastContact - Date.now()) < 10000);
+      assert(!/uid|password|token|@|https:|stationId|controllerId/i.test(JSON.stringify(report.events)));
+      assert.equal(report.camera.flash, input.lens === "REAR");
+      if (input.lens === "FRONT") assert.equal((await media!.clips.list()).length, 0);
+      console.log({ camera: report.camera, thermal: report.thermal, network: report.network, events: report.events.length });
+      return { ready: true };
+    }
+    case "/adjust":
+      await watch();
+      await media!.adjust({ setting: input.setting, lens: input.lens, value: Number(input.value) });
+      break;
+    case "/adjusted": {
+      const report = await media!.reply();
+      if (!report) return { ready: false };
+      assert.equal(report.accepted, input.allowed, String(input.setting));
+      const key = String(input.setting);
+      const actual = ({ ZOOM: report.camera.zoom, EXPOSURE: report.camera.exposure, TORCH: +report.camera.torch,
+        INFINITY: +report.camera.infinity, MIC: +report.microphone, SPEAKER: report.speaker,
+        BRIGHTNESS: report.brightness, DIM_IDLE: +report.dimIdle } as Record<string, number>)[key];
+      if (input.allowed) assert.equal(actual, Number(input.value), key);
+      return { ready: true };
+    }
+    case "/files": {
+      await watch();
+      const recording = (previousRecording as Status["recording"])!;
+      await media!.clips.begin(recording.recordingId);
+      break;
+    }
+    case "/download":
+      await watch();
+      return { ready: await media!.clips.read(!!input.resume) };
+    case "/delete":
+      await liveCommand({ type: "deleteClip", ...media!.clips.target() }, true);
+      break;
+    case "/deleted":
+      await media!.clips.deleted();
+      await media!.progress();
+      break;
     case "/lowStorage":
       assert(controls && uiRecording?.reason === "MANUAL");
       await media!.lowStorage();
@@ -173,20 +253,18 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       return { due: performance.now() >= renewalAt };
     case "/offline":
       await responder;
+      await stopPulse();
       await disconnect();
       break;
     case "/online":
       await reconnect();
       break;
-    case "/challenge": {
-      const qr = await post(station.token, { action: "challenge" });
-      return { ...qr, email: account.email, password: account.password };
-    }
+    case "/challenge":
+      return post(station.token, { action: "issueCode" });
     case "/confirm": {
       if (remote) remote.track(String(input.controllerId));
       const candidate = await post(station.token, { action: "inspect" });
-      assert(candidate.controllerId === input.controllerId && candidate.email === account.email);
-      await post(station.token, { action: "decide", pendingId: candidate.pendingId, approve: true });
+      assert(candidate.controllerId === input.controllerId && !candidate.code);
       await post(station.token, beat);
       if (relayTest) keepAlive(() => post(station.token, beat));
       scope = { stationId: station.uid, controllerId: candidate.controllerId, sessionId: "" };
@@ -203,7 +281,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     case "/claim":
       stationId = String(input.stationId);
       remote?.track(stationId);
-      return post(controller.token, { action: "claim", stationId, challenge: input.challenge }, 200, account.token);
+      return post(controller.token, { action: "pair", code: input.code });
     case "/open": {
       await stopPulse();
       const online = await status();
@@ -310,7 +388,7 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       assert.deepEqual({ ...rest, current: completed[1], completed: [completed[0]] }, previousRecording);
       await sleep(700);
       await media!.progress();
-      await post(controller.token, { action: "hangup", stationId, sessionId: scope.sessionId });
+      if (!extended) await post(controller.token, { action: "hangup", stationId, sessionId: scope.sessionId });
       break;
     }
     case "/request": {
@@ -373,9 +451,12 @@ try {
   assert(address && typeof address !== "string");
   const args = await phoneProbeArgs({ hosted, relayTest, media: !!media,
     fixturePort: address.port, apiPort: port, mediaPort: media?.port }, reverse);
-  if (controls) args.push("-e", "controls", "true");
+  if (controls) args.push("-e", "controls", "true", "-e", "scenario", scenario);
   await phone("shell", "am", "force-stop", "com.catcam.station");
+  await phone("shell", "am", "force-stop", "com.catcam.controller");
+  const failures: string[] = [];
   for (const role of controls ? ["station", "controller"] : ["controller", "station"]) {
+    if (roleFilter !== "both" && roleFilter !== role) continue;
     const pkg = "com.catcam." + role;
     try {
       const runner = role === "station" ? ".StationPairProbe" : "com.catcam.shared.PairProbe";
@@ -385,10 +466,19 @@ try {
       }
       console.log(role + (hosted ? " hosted pairing, status, disconnect and revocation passed" : " pairing, status, endpoint outage and revocation passed"));
       if (media) console.log(result.match(/PairProbe passed[^\r\n]*/)?.[0]);
+    } catch (error) {
+      if (!controls) throw error;
+      const failure = role + " " + (error instanceof Error ? error.message : "failed");
+      failures.push(failure);
+      console.error(failure);
+      await stopPulse();
+      await media?.drop();
+      await reconnect().catch(() => {});
     } finally {
       await phone("shell", "am", "force-stop", pkg);
     }
   }
+  assert.equal(failures.length, 0, failures.join(" / "));
 } finally {
   await stopPulse();
   fixture.close();

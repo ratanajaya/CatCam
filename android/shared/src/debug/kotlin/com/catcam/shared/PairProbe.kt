@@ -11,6 +11,11 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.Modifier
+import java.io.File
+import java.util.UUID
 import androidx.compose.material3.MaterialTheme
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -28,6 +33,9 @@ open class PairProbe : Instrumentation() {
     private var step = "setup"
     private val media get() = args.getString("media") == "true"
     protected val controls get() = args.getString("controls") == "true"
+    protected val extended get() = controls && args.getString("scenario") != "monitor"
+    private val featuresOnly get() = args.getString("scenario") == "features"
+    private lateinit var hostActivity: PairProbeActivity
     private val hosted get() = args.getString("hosted") == "true"
     private val relayTest get() = args.getString("relay") == "true"
     private var measurements = ""
@@ -43,7 +51,31 @@ open class PairProbe : Instrumentation() {
         // Match normal foreground app networking and capture policy on the phone.
         val host = startActivitySync(Intent(targetContext, PairProbeActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        hostActivity = host as PairProbeActivity
         val result = runCatching {
+            if (args.getString("deniedOnly") == "true") {
+                check(targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PERMISSION_DENIED)
+                if (targetContext.packageName == "com.catcam.station") {
+                    check(runCatching { targetContext.applicationContext.let { it as CatCamApp }.stationMedia()!!.use {
+                        it.live(object : org.webrtc.CapturerObserver {
+                            override fun onCapturerStarted(success: Boolean) {}
+                            override fun onCapturerStopped() {}
+                            override fun onFrameCaptured(frame: org.webrtc.VideoFrame) {}
+                        })
+                    } }.isFailure)
+                } else {
+                    val egl = EglBase.create()
+                    try {
+                        RtcPeer(JSONObject("""{"iceServers":[],"iceTransportPolicy":"all"}"""), egl = egl.eglBaseContext).use {
+                            it.offer()
+                            check(!it.startCaller(targetContext, true))
+                            check(!it.startCaller(targetContext, false))
+                        }
+                    } finally { egl.release() }
+                }
+                measurements = "denied=true"
+                return@runCatching
+            }
             fun local(name: String) = "http://127.0.0.1:" + args.getString(name)!!.toInt()
             fixture = local("fixture")
             fun client(): PairApi {
@@ -65,13 +97,13 @@ open class PairProbe : Instrumentation() {
                 check(targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PERMISSION_DENIED)
             }
             if (targetContext.packageName == "com.catcam.station") {
-                val challenge = client().call("challenge")
+                val challenge = client().call("issueCode")
                 step = "refresh"
                 val api = client()
                 check(api.call("inspect").getString("stationId") == challenge.getString("stationId"))
                 station(api, challenge)
             } else {
-                controller(client(), host as PairProbeActivity)
+                controller(client(), hostActivity)
             }
         }
         runOnMainSync { host.finish() }
@@ -89,16 +121,88 @@ open class PairProbe : Instrumentation() {
         return postJson("$fixture/$action", body)
     }
 
+    private fun waitForReply(link: StationLink, action: String, body: JSONObject = JSONObject()) {
+        val end = SystemClock.elapsedRealtime() + 60000
+        do {
+            Thread.sleep(150)
+            link.heartbeat()
+            check(SystemClock.elapsedRealtime() < end)
+        } while (!peer(action, body).getBoolean("ready"))
+    }
+
+    private fun settings(link: StationLink, lens: String) {
+        waitForReply(link, "health", JSONObject().put("lens", lens))
+        fun change(key: String, value: Int, allowed: Boolean = true) {
+            val body = JSONObject().put("lens", lens).put("setting", key)
+                .put("value", value.toString()).put("allowed", allowed)
+            peer("adjust", body)
+            waitForReply(link, "adjusted", body)
+            measurements += "$key=$value/$allowed "
+        }
+        if (lens == "FRONT") {
+            change("TORCH", 1, false)
+            change("INFINITY", 1, false)
+            change("ZOOM", 2000, false)
+            change("ZOOM", 15)
+            change("EXPOSURE", -2)
+            change("SPEAKER", 75)
+            change("SPEAKER", 100)
+            change("MIC", 0)
+            change("MIC", 1)
+            change("BRIGHTNESS", 25)
+            change("BRIGHTNESS", -1)
+            change("DIM_IDLE", 1)
+            change("DIM_IDLE", 0)
+        } else {
+            change("INFINITY", 1)
+            change("INFINITY", 0)
+            change("TORCH", 1)
+            change("TORCH", 0)
+        }
+    }
+
+    protected open fun counters(source: StationMedia) = 0 to 0
+
+    private fun call(link: StationLink, source: StationMedia, loss: Boolean) {
+        fun enable(value: Boolean) {
+            val body = JSONObject().put("enabled", value)
+            peer("call", body)
+            link.heartbeat()
+            peer("calling", body)
+            check(source.display.caller == value && source.recording && link.streaming)
+        }
+        enable(true)
+        Thread.sleep(2200)
+        link.heartbeat()
+        val (frames, blocks) = counters(source)
+        measurements += "caller=$frames/$blocks "
+        check(frames > 0 && blocks > 0)
+        if (!loss) {
+            peer("mute", JSONObject().put("muted", true))
+            Thread.sleep(700)
+            val start = counters(source).second
+            Thread.sleep(1600)
+            check(counters(source).second - start < 10)
+            peer("mute", JSONObject().put("muted", false))
+            Thread.sleep(1800)
+            check(counters(source).second > start + 50)
+            enable(false)
+            Thread.sleep(1600)
+            link.heartbeat()
+        }
+    }
+
     private fun station(api: PairApi, challenge: JSONObject) {
         val claimed = peer("claim", challenge)
-        val pending = api.call("inspect")
-        val id = pending.getString("controllerId")
+        val id = api.call("inspect").getString("controllerId")
         check(claimed.getString("controllerId") == id)
-        api.call("decide", JSONObject().put("pendingId", pending.getString("pendingId")).put("approve", true))
         if (media) {
             run {
                 step = "record"
                 withRecording { source ->
+                    if (extended) runOnMainSync {
+                        hostActivity.setContent { MaterialTheme { StationScreen(source.display) } }
+                    }
                     StationLink(api, source).use { link ->
                         repeat(if (relayTest) 3 else 2) { index ->
                             link.heartbeat()
@@ -107,9 +211,11 @@ open class PairProbe : Instrumentation() {
                             peer("live", JSONObject().put("relay", !hosted && index == 1))
                             step = "answer"
                             link.heartbeat()
+                            if (!link.streaming) measurements += "failed=${link.failureLocation} "
                             check(link.streaming)
                             peer("sample")
                             if (controls && index == 0) {
+                                if (extended) settings(link, "FRONT")
                                 peer("timer")
                                 link.heartbeat()
                                 check(source.recording)
@@ -121,7 +227,8 @@ open class PairProbe : Instrumentation() {
                                 peer("start")
                                 link.heartbeat()
                                 peer("started")
-                                for ((name, height) in listOf("LOW" to 180, "4K" to 180, "HIGH" to 720, "STANDARD" to 360)) {
+                                if (extended) call(link, source, false)
+                                if (!featuresOnly) for ((name, height) in listOf("LOW" to 180, "4K" to 180, "HIGH" to 720, "STANDARD" to 360)) {
                                     peer("quality", JSONObject().put("name", name))
                                     val expected = JSONObject().put("name", if (name == "4K") "REJECTED" else name)
                                         .put("height", height.toString())
@@ -139,12 +246,30 @@ open class PairProbe : Instrumentation() {
                                 link.heartbeat()
                                 peer("switched", rear)
                                 measurements += "rear=true "
+                                if (extended) {
+                                    settings(link, "REAR")
+                                    peer("files")
+                                    waitForReply(link, "download", JSONObject().put("resume", false))
+                                    call(link, source, true)
+                                }
                             } else if (controls) {
                                 peer("stop")
                                 link.heartbeat()
                                 peer("stopped")
                                 check(link.streaming && !source.recording)
                                 measurements += "recording=true "
+                                if (extended) {
+                                    waitForReply(link, "download", JSONObject().put("resume", true))
+                                    peer("delete")
+                                    link.heartbeat()
+                                    peer("deleted")
+                                    peer("adjust", JSONObject().put("setting", "RESTART").put("lens", "REAR").put("value", "1"))
+                                    repeat(12) {
+                                        if (link.streaming) { Thread.sleep(200); link.heartbeat() }
+                                    }
+                                    check(!link.streaming)
+                                    measurements += "files=true restart=true "
+                                }
                             }
                             if (relayTest && index == 0) {
                                 val deadline = SystemClock.elapsedRealtime() + 45_000
@@ -171,6 +296,7 @@ open class PairProbe : Instrumentation() {
                             } else if (index == 0) {
                                 peer("offline")
                                 check(runCatching { link.heartbeat() }.exceptionOrNull() is IOException)
+                                if (extended) check(!source.display.caller && source.recording)
                                 peer("online")
                             } else link.heartbeat()
                             check(!link.streaming)
@@ -199,6 +325,55 @@ open class PairProbe : Instrumentation() {
     }
 
     protected open fun withRecording(block: (StationMedia) -> Unit): Unit = error("Station only")
+
+    private val downloads by lazy { File(targetContext.cacheDir, "controller-test/${UUID.randomUUID()}") }
+
+    private fun exerciseFiles(viewer: Viewer, index: Int) {
+        if (index > 1) return
+        step = "file channel $index"
+        val reader = viewer.peer.library
+        val end = SystemClock.elapsedRealtime() + 6000
+        while (viewer.peer.management?.latest() == null && SystemClock.elapsedRealtime() < end) Thread.sleep(100)
+        checkNotNull(viewer.peer.management?.latest())
+        val clip = reader.page(0).single()
+        val task = Download(downloads, clip)
+        if (index == 0) {
+            Preview(reader, clip).use {
+                val bytes = ByteArray(64)
+                check(it.readAt(0, bytes, 0, bytes.size) == bytes.size)
+                check(it.readAt(clip.bytes - 8, bytes, 0, bytes.size) == 8)
+                it.close()
+                check(it.readAt(0, bytes, 0, bytes.size) == -1)
+            }
+            check(runCatching { task.copy(reader, { 0 }, { true }) {} }.exceptionOrNull() is NoSpace)
+            var running = true
+            check(runCatching { task.copy(reader, active = { running }) { running = false } }.isFailure)
+            check(task.received == RANGE.toLong() && !task.saved.exists())
+        } else {
+            check(task.received == RANGE.toLong())
+            task.copy(reader, active = { true }) {}
+            check(task.received == 0L && task.saved.length() == clip.bytes)
+            val played = CountDownLatch(1)
+            val player = android.media.MediaPlayer()
+            try {
+                player.setDataSource(task.saved.path)
+                player.setOnCompletionListener { played.countDown() }
+                player.setVolume(0f, 0f)
+                player.prepare()
+                measurements += "duration=${player.duration} "
+                check(player.duration > 3000)
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(task.saved.path)
+                    check(retriever.frameAtTime != null)
+                } finally { retriever.release() }
+                player.start()
+                check(played.await(8, SECONDS))
+            } finally { player.release() }
+            check(task.saved.delete())
+            measurements += "resumed=${clip.bytes} played=true "
+        }
+    }
 
     private fun receive(api: PairApi, id: String) {
         val egl = EglBase.create()
@@ -232,6 +407,7 @@ open class PairProbe : Instrumentation() {
                     val route = stats.getValue(pair.members["localCandidateId"].toString()).members["candidateType"]
                     check((route == "relay") == relay)
                     measurements += "received=$route "
+                    if (extended) exerciseFiles(viewer, index)
                     if (relayTest && index == 0) {
                         val deadline = SystemClock.elapsedRealtime() + 45_000
                         while (viewer.watch()) {
@@ -269,7 +445,18 @@ open class PairProbe : Instrumentation() {
                     if (!click) return true
                     val bounds = Rect()
                     node.getBoundsInScreen(bounds)
-                    if (!node.isVisibleToUser || !node.isEnabled || bounds.isEmpty) return false
+                    if (!node.isVisibleToUser || bounds.isEmpty) {
+                        node.performAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
+                        return false
+                    }
+                    if (!node.isEnabled) return false
+                    // Compose dialogs have their own window. Deliver clicks to that window's
+                    // accessibility action instead of dispatching through the activity behind it.
+                    if (text in listOf("Close player", "Cancel", "Delete clip")) {
+                        var target: AccessibilityNodeInfo? = node
+                        while (target != null && !target.isClickable) target = target.parent
+                        return target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                    }
                     // Dispatch inside this test activity only, using the rendered text bounds.
                     runOnMainSync {
                         val offset = IntArray(2)
@@ -303,7 +490,11 @@ open class PairProbe : Instrumentation() {
         val ended = CountDownLatch(1)
         runOnMainSync {
             host.setContent {
-                MaterialTheme { Column { LiveView(api, id) { ended.countDown() } } }
+                MaterialTheme {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        LiveView(api, id, downloads) { ended.countDown() }
+                    }
+                }
             }
         }
         find("Retry Live View")
@@ -311,6 +502,39 @@ open class PairProbe : Instrumentation() {
         peer("sender", JSONObject().put("ui", true))
         find("Retry Live View", true)
         find("Front camera")
+        if (extended) {
+            find("Intercom", true)
+            find("Start Video Intercom", true)
+            find("Video Intercom active")
+            val until = SystemClock.elapsedRealtime() + 8000
+            while (!peer("caller").getBoolean("ready")) {
+                check(SystemClock.elapsedRealtime() < until)
+                Thread.sleep(250)
+            }
+            find("Mute mic", true)
+            find("Unmute mic", true)
+            find("Hang up", true)
+            find("Start voice call", true)
+            find("Voice call active")
+            find("Hang up", true)
+            find("Manage", true)
+            find("Battery 76% · Charging · 31.0 °C")
+            find("No torch on this lens")
+            find("Clips", true)
+            find("Preview", true)
+            find("Playing")
+            find("Close player", true)
+            find("Download", true)
+            find("Download verified")
+            find("Delete", true)
+            find("Cancel", true)
+            find("Delete", true)
+            find("Delete clip", true)
+            find("No clips here")
+            check(ClipStore(downloads).list().size == 1)
+            find("Monitor", true)
+            measurements += "intercom=true voiceOnly=true preview=true delete=true "
+        }
         find("Mute", true)
         find("Unmute", true)
         find("180p", true)
@@ -349,27 +573,33 @@ open class PairProbe : Instrumentation() {
 
     private fun controller(api: PairApi, host: PairProbeActivity) {
         val fixture = peer("challenge")
-        val code = PairCode(fixture.getString("stationId"), fixture.getString("challenge"))
-        step = "QR decode"
-        val scanned = PairCode.decode(code.bitmap())
-        check(scanned == code && runCatching { PairCode.parse("https://example.invalid") }.isFailure)
-        step = "sign in"
-        val claim = api.enroll(scanned, fixture.getString("email"), fixture.getString("password"))
+        step = "pair by code"
+        val displayed = PairCode.display(fixture.getString("code"))
+        val claim = api.pair(checkNotNull(PairCode.input(displayed)))
+        val stationId = claim.getString("stationId")
+        check(stationId == fixture.getString("stationId"))
         peer("confirm", claim)
         step = "read status"
-        val result = runBlocking { api.readStatus(scanned.stationId) }
+        val result = runBlocking { api.readStatus(stationId) }
         check(result.snapshot?.revision == 1L && !result.snapshot.status.liveView)
-        if (media) receive(api, scanned.stationId)
-        if (controls) liveScreen(api, scanned.stationId, host)
+        try {
+            if (media) receive(api, stationId)
+            if (controls) liveScreen(api, stationId, host)
+        } finally {
+            if (extended && downloads.exists()) {
+                for (file in checkNotNull(downloads.listFiles())) check(file.isFile && file.delete())
+                check(downloads.delete())
+            }
+        }
         if (!hosted) {
             peer("offline")
-            val unavailable = runCatching { runBlocking { api.readStatus(scanned.stationId) } }.exceptionOrNull()
+            val unavailable = runCatching { runBlocking { api.readStatus(stationId) } }.exceptionOrNull()
             check(unavailable is IOException)
             peer("online")
         }
         peer("revoke")
         val revoked = runCatching {
-            api.call("status", JSONObject().put("stationId", scanned.stationId))
+            api.call("status", JSONObject().put("stationId", stationId))
         }.exceptionOrNull()
         check(revoked is ApiError && revoked.status == 403)
     }

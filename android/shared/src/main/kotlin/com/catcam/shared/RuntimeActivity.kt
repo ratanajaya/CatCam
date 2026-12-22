@@ -1,6 +1,5 @@
 package com.catcam.shared
 
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -20,8 +19,6 @@ class RuntimeActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
         val title = applicationInfo.loadLabel(packageManager).toString()
-        val details = runtimeDetails(packageName, Build.MODEL, Build.VERSION.RELEASE,
-            Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList())
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF88E2CE), surface = Color(0xFF101C20)
@@ -31,14 +28,6 @@ class RuntimeActivity : ComponentActivity() {
                         .padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(title, style = MaterialTheme.typography.headlineLarge)
                         Pairing(station = packageName == "com.catcam.station")
-                        HorizontalDivider()
-                        details.forEach { (label, value) ->
-                            Column {
-                                Text(label, color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.labelLarge)
-                                Text(value, style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
                     }
                 }
             }

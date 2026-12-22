@@ -88,6 +88,8 @@ class StationCapture(context: Context, val egl: EglBase.Context, initial: Lens =
         }
 
         override fun startMic() {
+            check(app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) { "Microphone permission required" }
             firstAudio = CountDownLatch(1)
             try {
                 check(device.requestStartRecording()) { "Cannot acquire microphone" }
@@ -99,6 +101,10 @@ class StationCapture(context: Context, val egl: EglBase.Context, initial: Lens =
         }
         override fun stopMic() = device.requestStopRecording()
     }, initial)
+
+    val optics get() = camera?.optics
+    @Synchronized fun adjust(zoom: Int, exposure: Int, torch: Boolean, infinity: Boolean) =
+        checkNotNull(camera).adjust(zoom, exposure, torch, infinity)
 
     val lens get() = owners.lens
     @Synchronized internal fun select(next: Lens) = owners.select(next)
@@ -113,12 +119,14 @@ class StationCapture(context: Context, val egl: EglBase.Context, initial: Lens =
 
     // The SDK decides to forward a block to native WebRTC before the blocking
     // read. Detach the sender between reads so a late block can't hit a freed buffer.
-    fun disposePeer(pc: PeerConnection) {
+    fun disposePeer(pc: PeerConnection) = atAudioBoundary { pc.dispose() }
+
+    fun atAudioBoundary(action: () -> Unit) {
         val pause = AudioBoundary()
         boundary = pause
         try {
             pause.reached.await(1, SECONDS)
-            pc.dispose()
+            action()
         } finally {
             boundary = null
             pause.resume.countDown()

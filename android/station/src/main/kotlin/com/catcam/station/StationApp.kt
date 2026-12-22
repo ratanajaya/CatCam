@@ -2,10 +2,14 @@ package com.catcam.station
 
 import android.content.Context
 import android.os.SystemClock
+import com.catcam.media.Intercom
+import com.catcam.shared.CameraSettings
+import com.catcam.shared.StationDisplay
 import com.catcam.media.Recorder
 import com.catcam.media.StationCapture
 import com.catcam.shared.CatCamApp
 import com.catcam.shared.StationMedia
+import com.catcam.shared.StationPolicy
 import com.catcam.shared.RecordingSafety
 import com.catcam.shared.session.*
 import org.webrtc.*
@@ -14,14 +18,40 @@ import java.util.UUID
 import java.time.Duration
 
 class StationApp : CatCamApp() {
+    override fun stationPolicy(activity: android.app.Activity): StationPolicy = DedicatedStation(activity)
     override fun stationMedia() = CameraMedia(this)
 }
 
-class CameraMedia(context: Context, directory: File = File(context.filesDir, "recordings")) : StationMedia {
+class CameraMedia(override val context: Context, override val directory: File = File(context.filesDir, "recordings")) : StationMedia {
     private val egl = EglBase.create()
     private val capture = StationCapture(context, egl.eglBaseContext)
     val recorder = Recorder(context, capture, directory)
-    private var streaming = false
+    override val display = StationDisplay()
+    private var call: Intercom? = null
+    val callerFrames get() = call?.displayedFrames ?: 0
+    val callerAudio get() = capture.audibleBlocks.get()
+    override var microphone = true
+    override var speaker = 100
+    override val camera get() = capture.optics?.let {
+        CameraSettings(Lens.valueOf(capture.lens.name), it.maxZoom, it.minExposure, it.maxExposure,
+            it.flash, it.adjustableFocus, it.zoom, it.exposure, it.torch, it.infinity)
+    }
+    override fun adjust(next: CameraSettings) {
+        check(camera?.lens == next.lens)
+        capture.adjust(next.zoom, next.exposure, next.torch, next.infinity)
+    }
+
+    override fun intercom(enabled: Boolean, incoming: VideoTrack?) {
+        if (enabled && call == null) {
+            val next = Intercom(context, capture, display.video)
+            call = next
+            incoming?.let { next.incoming(it) }
+        } else if (!enabled) {
+            call?.close()
+            call = null
+        }
+        display.caller = enabled
+    }
     private var lastId: String? = null
     private var deadline: Long? = null
     override val factory get() = capture.factory
@@ -29,8 +59,10 @@ class CameraMedia(context: Context, directory: File = File(context.filesDir, "re
 
     override fun live(observer: CapturerObserver?) {
         capture.live(observer)
-        streaming = observer != null
+        display.live = observer != null
     }
+
+    override fun atAudioBoundary(action: () -> Unit) = capture.atAudioBoundary(action)
 
     override fun disposePeer(connection: PeerConnection) = capture.disposePeer(connection)
 
@@ -66,13 +98,14 @@ class CameraMedia(context: Context, directory: File = File(context.filesDir, "re
                 lastId = id
                 deadline = state.deadlineMs?.let { nowMs + it - SystemClock.elapsedRealtime() }
             }
-            Recording(id, state.current?.let(::clip), state.completed.map(::clip), deadline,
+            Recording(id, state.current?.let(::clip), state.completed.filter { it.file.isFile }.map(::clip), deadline,
                 state.reason?.let { StopReason.valueOf(it.name) })
         }
-        return Status(Lens.valueOf(capture.lens.name), streaming, false, recording)
+        return Status(Lens.valueOf(capture.lens.name), display.live, call != null, recording)
     }
 
     override fun close() {
+        intercom(false, null)
         recorder.close()
         capture.close()
         egl.release()

@@ -3,8 +3,11 @@
 .kotlin/
 .idea/
 **/build/
+/build/signing/
 local.properties
 *.iml
+*.p12
+*.clixml
 *.jks
 *.keystore
 *.apk

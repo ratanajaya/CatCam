@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { applicationDefault } from "firebase-admin/app";
 
-const exec = promisify(execFile);
 export async function hostedFixture(path: string) {
   assert(process.env.FIREBASE_AUTH_EMULATOR_HOST === undefined && process.env.FIREBASE_DATABASE_EMULATOR_HOST === undefined,
     "Hosted fixtures must not inherit emulator settings");
@@ -26,10 +23,9 @@ export async function hostedFixture(path: string) {
     ids.add(uid);
     writeFileSync(manifest, JSON.stringify({ projectId: config.projectId, uids: [...ids] }));
   }
-  async function post(token: string, data: object, expected = 200, ownerToken?: string) {
+  async function post(token: string, data: object, expected = 200) {
     const response = await fetch(config.endpoint + "/v1", {
-      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + token,
-        ...(ownerToken ? { "x-owner-authorization": "Bearer " + ownerToken } : {}) },
+      method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + token },
       body: JSON.stringify(data), signal: AbortSignal.timeout(15_000),
     });
     assert.equal(response.status, expected, "Hosted operation " + (data as { action: string }).action);
@@ -47,11 +43,6 @@ export async function hostedFixture(path: string) {
     track(value.localId);
     tokens.set(value.localId, value.idToken);
     return { uid: value.localId as string, token: value.idToken as string };
-  }
-  async function owner() {
-    const result = await exec("pwsh", ["-NoProfile", "-File", resolve("../tools/enrollment.ps1"), "-Action", "Session"],
-      { windowsHide: true, timeout: 30_000 });
-    return JSON.parse(result.stdout) as { email: string, password: string, token: string };
   }
   async function disconnect() {
     assert(current);
@@ -80,5 +71,5 @@ export async function hostedFixture(path: string) {
     assert(results.every(value => value.status === "fulfilled"), "Fixture cleanup failed; retain exact-ID manifest");
     writeFileSync(manifest, JSON.stringify({ projectId: config.projectId, uids: [], cleaned: true }));
   }
-  return { port: 0, owner, post, close, device, track, disconnect, reconnect: async () => {} };
+  return { port: 0, post, close, device, track, disconnect, reconnect: async () => {} };
 }

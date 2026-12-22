@@ -12,6 +12,14 @@ import java.util.concurrent.TimeUnit.SECONDS
 
 /** The Station owns capture, EGL and the factory across peer replacements. */
 interface StationMedia : AutoCloseable {
+    val context: android.content.Context
+    val directory: java.io.File
+    val display: StationDisplay
+    val camera: CameraSettings?
+    var microphone: Boolean
+    var speaker: Int
+    fun adjust(next: CameraSettings)
+    fun intercom(enabled: Boolean, incoming: VideoTrack?)
     val factory: PeerConnectionFactory
     fun status(nowMs: Long): Status
     fun live(observer: CapturerObserver?)
@@ -20,6 +28,7 @@ interface StationMedia : AutoCloseable {
     fun stopRecording(recordingId: String)
     fun safety(): RecordingSafety
     val recording: Boolean
+    fun atAudioBoundary(action: () -> Unit)
     fun disposePeer(connection: PeerConnection)
 }
 
@@ -33,9 +42,14 @@ private class Description : SdpObserver {
 }
 
 private class Events(private val sink: VideoSink?) : PeerConnection.Observer {
+    @Volatile var picture: VideoTrack? = null
+    @Volatile var voice: AudioTrack? = null
     val gathered = CompletableFuture<Unit>()
     override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
-        val track = receiver.track() as? VideoTrack ?: return
+        val incoming = receiver.track()
+        if (incoming is AudioTrack) voice = incoming
+        val track = incoming as? VideoTrack ?: return
+        picture = track
         sink?.let { track.addSink(it) }
     }
     override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
@@ -75,12 +89,13 @@ private fun configuration(settings: JSONObject): PeerConnection.RTCConfiguration
 internal class RtcPeer(
     settings: JSONObject,
     private val station: StationMedia? = null,
-    egl: EglBase.Context? = null,
+    private val egl: EglBase.Context? = null,
     sink: VideoSink? = null
 ) : AutoCloseable {
     private val config = configuration(settings)
     private val events = Events(sink)
     private val factory = station?.factory ?: PeerConnectionFactory.builder()
+        .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl, false, true))
         .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl)).createPeerConnectionFactory()
     val pc = factory.createPeerConnection(config, events) ?: run {
         if (station == null) factory.dispose()
@@ -92,6 +107,69 @@ internal class RtcPeer(
     private var audioTrack: AudioTrack? = null
     private var attached = false
     private var sender: RtpSender? = null
+    private var outboundVideo: RtpSender? = null
+    private var outboundAudio: RtpSender? = null
+    private var caller: Caller? = null
+    private var files: FileChannel? = null
+    val library: ClipReader get() = checkNotNull(files)
+    var management: Management? = null
+        private set
+
+    fun startCaller(context: android.content.Context, video: Boolean): Boolean {
+        check(caller == null)
+        val next = Caller(factory, pc, checkNotNull(egl), checkNotNull(outboundVideo), checkNotNull(outboundAudio))
+        return try {
+            next.start(context, video)
+            caller = next
+            true
+        } catch (_: Exception) {
+            next.close()
+            false
+        }
+    }
+
+    fun muteCaller(muted: Boolean) = checkNotNull(caller).mute(muted)
+    fun stopCaller() {
+        caller?.close()
+        caller = null
+    }
+
+    fun intercom(enabled: Boolean) {
+        val source = checkNotNull(station)
+        if (enabled) {
+            checkNotNull(events.voice).setVolume(source.speaker / 100.0)
+            source.intercom(true, events.picture)
+            pc.setAudioPlayout(true)
+        } else {
+            pc.setAudioPlayout(false)
+            source.intercom(false, null)
+        }
+    }
+
+    fun heartbeat(contact: Long, until: Long, log: Diagnostics): Boolean {
+        val source = checkNotNull(station)
+        files?.authorize(until)
+        return management?.heartbeat(contact, log) { change ->
+            when (change.setting) {
+                Setting.MIC -> {
+                    source.atAudioBoundary { setUplink(change.toggle()) }
+                    source.microphone = change.toggle()
+                }
+                Setting.SPEAKER -> {
+                    require(change.value in 0..100)
+                    checkNotNull(events.voice).setVolume(change.value / 100.0)
+                    source.speaker = change.value
+                }
+                Setting.BRIGHTNESS -> {
+                    require(change.value == -1 || change.value in 5..100)
+                    source.display.brightness = change.value
+                }
+                Setting.DIM_IDLE -> source.display.dimIdle = change.toggle()
+                Setting.RESTART -> require(change.value == 1)
+                else -> source.adjust(change.optics(checkNotNull(source.camera)))
+            }
+        } == true
+    }
     private var channel: DataChannel? = null
     private var safetyChannel: DataChannel? = null
     private val safetyReports = SafetyReports()
@@ -100,6 +178,10 @@ internal class RtcPeer(
     // A single ordered request at a time. Callbacks only copy bounded data.
     // Sender changes and disposal run on the same thread as the Station heartbeat.
     private fun controlChannels() {
+        val managementInit = DataChannel.Init().apply { negotiated = true; id = 4 }
+        management = Management(checkNotNull(pc.createDataChannel("catcam-management-v1", managementInit)), station)
+        val fileInit = DataChannel.Init().apply { negotiated = true; id = 6 }
+        files = FileChannel(checkNotNull(pc.createDataChannel("catcam-files-v1", fileInit)), station?.let { ClipStore(it.directory) })
         val safetyInit = DataChannel.Init().apply { negotiated = true; id = 2 }
         safetyChannel = pc.createDataChannel("catcam-safety-v1", safetyInit)
         if (station == null) safetyChannel?.registerObserver(object : DataChannel.Observer {
@@ -169,13 +251,19 @@ internal class RtcPeer(
     fun offer(): String {
         check(station == null)
         pc.setAudioRecording(false)
-        val recv = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
-        pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, recv)
-        pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, recv)
+        val sendReceive = RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_RECV)
+        outboundVideo = pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, sendReceive).sender
+        outboundAudio = pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO, sendReceive).sender
         controlChannels()
         val offer = Description()
         pc.createOffer(offer, MediaConstraints())
         return local(offer)
+    }
+
+    private fun setUplink(enabled: Boolean) {
+        val track = checkNotNull(audioTrack)
+        if (track.enabled() != enabled) track.setEnabled(enabled)
+        check(track.enabled() == enabled)
     }
 
     fun answer(offer: String): String {
@@ -187,6 +275,7 @@ internal class RtcPeer(
         val microphone = factory.createAudioSource(MediaConstraints()).also { audio = it }
         videoTrack = factory.createVideoTrack("picture", picture).also { sender = pc.addTrack(it, listOf("station")) }
         audioTrack = factory.createAudioTrack("sound", microphone).also { pc.addTrack(it, listOf("station")) }
+        setUplink(media.microphone)
         if (offer.contains("m=application ")) controlChannels()
         remote(SessionDescription.Type.OFFER, offer)
         check(applyQuality(LiveQuality.STANDARD))
@@ -217,6 +306,13 @@ internal class RtcPeer(
     }
 
     override fun close() {
+        files?.close()
+        management?.close()
+        stopCaller()
+        station?.let { media ->
+            intercom(false)
+            media.camera?.takeIf { it.torch }?.let { runCatching { media.adjust(it.copy(torch = false)) } }
+        }
         if (station == null) safetyChannel?.unregisterObserver()
         safetyChannel?.dispose()
         channel?.unregisterObserver()

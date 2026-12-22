@@ -19,7 +19,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal class ApiError(val status: Int) : IOException()
 
-internal fun postJson(url: String, body: JSONObject, device: String? = null, owner: String? = null,
+internal fun postJson(url: String, body: JSONObject, device: String? = null,
                       form: String? = null): JSONObject {
     val request = URL(url).openConnection() as HttpURLConnection
     try {
@@ -30,7 +30,6 @@ internal fun postJson(url: String, body: JSONObject, device: String? = null, own
         request.setRequestProperty("Content-Type", if (form == null) "application/json"
             else "application/x-www-form-urlencoded")
         device?.let { request.setRequestProperty("Authorization", "Bearer $it") }
-        owner?.let { request.setRequestProperty("X-Owner-Authorization", "Bearer $it") }
         request.outputStream.use { it.write((form ?: body.toString()).toByteArray()) }
         if (request.responseCode != 200) throw ApiError(request.responseCode)
         return JSONObject(request.inputStream.bufferedReader().use { it.readText() })
@@ -39,7 +38,7 @@ internal fun postJson(url: String, body: JSONObject, device: String? = null, own
     }
 }
 
-// Keep the Firebase installation identity separate from the owner's one-time login.
+// Renew the installation identity silently across calls and restarts.
 internal class DeviceIdentity(context: Context, private val alias: String) {
     private val prefs = context.getSharedPreferences(alias, Context.MODE_PRIVATE)
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -105,12 +104,11 @@ internal class PairApi(
         return token
     }
 
-    fun call(action: String, data: JSONObject = JSONObject(), owner: String? = null) =
-        postJson("$endpoint/v1", data.put("action", action), deviceToken(), owner)
+    fun call(action: String, data: JSONObject = JSONObject()) =
+        postJson("$endpoint/v1", data.put("action", action), deviceToken())
 
-    fun enroll(qr: PairCode, email: String, password: String): JSONObject {
-        val account = login("signInWithPassword", JSONObject().put("email", email).put("password", password))
-        return call("claim", JSONObject().put("stationId", qr.stationId).put("challenge", qr.challenge),
-            account.getString("idToken"))
+    fun pair(code: String): JSONObject {
+        require(PairCode.input(code) == code && code.length == PairCode.LENGTH)
+        return call("pair", JSONObject().put("code", code))
     }
 }

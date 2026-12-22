@@ -10,6 +10,7 @@ android {
     buildToolsVersion = "36.0.0"
     defaultConfig {
         minSdk = 29
+        consumerProguardFiles("consumer-rules.pro")
         val endpoint = providers.gradleProperty("catcamEndpoint").orNull.orEmpty()
         val apiKey = providers.gradleProperty("catcamFirebaseKey").orNull.orEmpty()
         require(endpoint.isEmpty() || endpoint.matches(Regex("https://[a-zA-Z0-9.-]+")))
@@ -34,7 +35,6 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.material3)
     implementation(libs.serialization.json)
-    implementation(libs.barcode)
     api(libs.activity.compose)
     testImplementation(libs.junit)
 }

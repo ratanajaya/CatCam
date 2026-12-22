@@ -20,9 +20,22 @@ export async function headless() {
         }
         if (chrome.exitCode === null) {
             await Promise.race([once(chrome, 'close'), delay(5000, null, { ref: false })])
-            if (chrome.exitCode === null) chrome.kill()
+            if (chrome.exitCode === null && chrome.signalCode === null) {
+                const stopped = once(chrome, 'close')
+                chrome.kill()
+                await Promise.race([stopped, delay(5000, null, { ref: false })])
+            }
         }
-        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+        // Windows can hold handles in child processes past the browser's close event.
+        for (let attempt = 0; ; attempt++) {
+            try {
+                rmSync(profile, { recursive: true, force: true })
+                break
+            } catch (error) {
+                if (attempt >= 20 || !['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(error.code)) throw error
+                await delay(250 + 50 * attempt)
+            }
+        }
     }
     try {
         for (let i = 0; i < 100; i++) {

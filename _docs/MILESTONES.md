@@ -1,6 +1,6 @@
 # Cat Cam development milestones
 
-**Two deliveries remain.** Finish the apps in M4, then deploy and prove unattended operation in M5. Each has one implementation phase and one integrated verification pass. Earlier checkboxes record completed work. The feature numbers below preserve references to the previous plan.
+**The signed Station is deployed.** M5 remains open for the remaining recovery evidence and physical installation checks. Earlier checkboxes record completed work. The feature numbers below preserve references to the previous plan.
 
 Read [HANDOFF.md](HANDOFF.md) first. Use [REQUIREMENTS.md](REQUIREMENTS.md) for product behavior and [TESTING.md](TESTING.md#milestone-verification) for verification.
 
@@ -71,7 +71,7 @@ Use the Realme C53 and a headless Windows PC peer. Complete both Android role ch
 - [x] **M4.1 — Live View.** Add quality, audio and camera controls with status and retry behavior. Verify supported settings, rejected changes and continued local file quality. [Realme and PC results](results/M4.md)
 - [x] **M4.2 — Recording controls.** Expose start, stop, timer, lens switching, space and safety feedback. Verify one user action creates one recording and reconnect displays the correct deadline and clips. [Realme and PC results](results/M4.md#m42-recording-controls)
 
-- [ ] **M4 delivery — Finish both apps and verify them together.**
+- [x] **M4 delivery — Finish both apps and verify them together.** [Integrated Realme and PC results](results/M4.md#integrated-m4-delivery)
 
 ### Implementation scope
 
@@ -97,6 +97,8 @@ Use one build of both apps and group the following scenarios by [Realme role](TE
 **Requires verified M4.** Use the Realme as Station and the paired PC as Controller. Never provision the everyday Controller as Device Owner.
 
 - [ ] **M5 delivery — Deploy the signed Station release and verify unattended recovery.**
+
+The Realme now runs signed Station v9 in kiosk mode. [Code pairing](results/Pairing.md) supersedes QR approval. The hosted service and Realme passed pairing, a hands-free reboot, Live View and unpair with a headless PC. Galaxy validation with Controller v2 remains pending. The earlier reboot checks, Wi-Fi recovery, administrator exits, upgrades, rollback and PC replacement passed. Android left the Station running after crash and force-stop requests. An actual independent process loss and the final mount are unverified. See the [operating guide](OPERATIONS.md) and [deployment results](results/M5.md). Do not repeat provisioning.
 
 ### Implementation scope
 

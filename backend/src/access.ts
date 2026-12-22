@@ -2,11 +2,15 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { decodeMessage, type Message, type Request } from "./messages.ts";
+import type { Ticket } from "./codes.ts";
 
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const sdp = z.string().max(48000).startsWith("v=0\r\n")
   .includes("a=fingerprint:sha-256 ").includes("UDP/TLS/RTP/SAVPF");
 export const operation = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("issueCode") }),
+  z.strictObject({ action: z.literal("pair"), code: z.string().regex(/^[0-9]{8}$/) }),
+  z.strictObject({ action: z.literal("unpair"), stationId: id }),
   z.strictObject({ action: z.literal("challenge") }),
   z.strictObject({ action: z.literal("claim"), stationId: id, challenge: z.uuid() }),
   z.strictObject({ action: z.literal("inspect") }),
@@ -21,8 +25,8 @@ export const operation = z.discriminatedUnion("action", [
 ]);
 
 type Operation = z.infer<typeof operation>;
-type Grant = { controllerId: string, ownerId: string };
-type Pending = Grant & { pendingId: string, expiresAtMs: number, email: string };
+type Grant = { controllerId: string, ownerId?: string, ticketId?: string };
+type Pending = { controllerId: string, ownerId: string, pendingId: string, expiresAtMs: number, email: string };
 type Feed = {
   lastContactMs: number;
   connectionId: string;
@@ -36,6 +40,7 @@ type Feed = {
   watchingMs?: number;
 };
 type Station = {
+  ticket?: Ticket;
   challenge?: { value: string, expiresAtMs: number };
   pending?: Pending;
   grant?: Grant;
@@ -104,12 +109,40 @@ function deliver(feed: Feed, msg: Message, fromStation: boolean, now: number, de
 
 // Called inside one RTDB transaction per Station. Never perform I/O in a retry.
 export function apply(station: Station, uid: string, op: Operation, now: number,
-                      owner?: { uid: string, email: string }): object {
-  const stationId = "stationId" in op ? op.stationId : uid;
+                      owner?: { uid: string, email: string }, ticket?: Ticket): object {
+  const stationId = ticket?.stationId ?? ("stationId" in op ? op.stationId : uid);
   const feed = station.feed;
   switch (op.action) {
+    case "issueCode": {
+      requireAccess(ticket && uid === stationId && ticket.expiresAtMs > now);
+      if (station.grant) return { stationId, controllerId: station.grant.controllerId };
+      if (!station.ticket || station.ticket.expiresAtMs <= now) station.ticket = ticket;
+      delete station.challenge;
+      delete station.pending;
+      return { stationId, code: station.ticket.code, expiresAtMs: station.ticket.expiresAtMs };
+    }
+    case "pair": {
+      requireAccess(ticket && ticket.code === op.code && uid !== stationId && now < ticket.expiresAtMs);
+      // A lost HTTP reply can be retried only by the original winner.
+      if (station.grant) {
+        requireAccess(station.grant.controllerId === uid && station.grant.ticketId === ticket.id);
+      } else {
+        requireAccess(station.ticket?.id === ticket.id && station.ticket.expiresAtMs > now);
+        station.grant = { controllerId: uid, ticketId: ticket.id };
+        delete station.ticket;
+        delete station.feed;
+      }
+      return { stationId, controllerId: uid };
+    }
+    case "unpair":
+      requireAccess(station.grant?.controllerId === uid);
+      delete station.grant;
+      delete station.feed;
+      return { revoked: true };
+    // Older signed clients can finish their original pairing flow during rollout.
     case "challenge": {
       requireAccess(!station.grant, 409);
+      delete station.ticket;
       const expiresAtMs = now + 120_000;
       station.challenge = { value: randomUUID(), expiresAtMs };
       delete station.pending;
@@ -125,6 +158,9 @@ export function apply(station: Station, uid: string, op: Operation, now: number,
       return { controllerId: uid, expiresAtMs };
     }
     case "inspect": {
+      if (!station.grant && station.ticket && station.ticket.expiresAtMs > now) {
+        return { stationId, code: station.ticket.code, expiresAtMs: station.ticket.expiresAtMs };
+      }
       const pending = station.pending;
       if (pending && pending.expiresAtMs > now) {
         const { pendingId, controllerId, email, expiresAtMs } = pending;

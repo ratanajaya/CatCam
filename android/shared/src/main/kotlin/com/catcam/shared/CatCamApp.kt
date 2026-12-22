@@ -7,6 +7,7 @@ import android.util.Log
 import org.webrtc.PeerConnectionFactory
 
 open class CatCamApp : Application() {
+    open fun stationPolicy(activity: android.app.Activity): StationPolicy? = null
     open fun stationMedia(): StationMedia? = null
 
     override fun onCreate() {

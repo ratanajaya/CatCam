@@ -48,7 +48,9 @@ export async function setup(clock = Date.now, relay?: Relay) {
   async function post(token: string, data: object, expected = 200, ownerToken?: string) {
     const response = await fetch(`http://127.0.0.1:${port}/v1`, {
       method: "POST", headers: {
-        "content-type": "application/json", authorization: "Bearer " + token,
+        // The fixture deliberately closes and reopens the same port. Do not
+        // reuse a keep-alive socket belonging to the previous listener.
+        "content-type": "application/json", connection: "close", authorization: "Bearer " + token,
         ...(ownerToken ? { "x-owner-authorization": "Bearer " + ownerToken } : {}),
       },
       body: JSON.stringify(data), signal: AbortSignal.timeout(8000),

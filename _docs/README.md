@@ -13,6 +13,7 @@ Monitor the cats privately from a Samsung Galaxy A26 running Android 16. A plugg
 | [Streaming and costs](STREAMING.md) | Choose a relay configuration and estimate Google Cloud traffic. |
 | [Setup and testing](TESTING.md) | Prepare the Windows ARM64 toolchain, Realme C53 and acceptance tests. |
 | [Development milestones](MILESTONES.md) | Find the next deliverable, checks and rules for stopping cleanly. |
+| [Station operating guide](OPERATIONS.md) | Pair once using the Station code, recover the kiosk, protect the keys and install signed updates. |
 | [Session handoff](HANDOFF.md) | Resume from verified evidence and update the next action. |
 
 ## How to interpret the plan

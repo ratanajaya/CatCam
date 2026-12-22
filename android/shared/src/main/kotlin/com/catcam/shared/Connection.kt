@@ -31,6 +31,10 @@ internal class StationLink(private val api: PairApi, private val media: StationM
     private var scope: Scope? = null
     private var session: StationSession? = null
     private var peer: RtcPeer? = null
+    private val log = Diagnostics()
+    var failureLocation: String? = null
+        private set
+    private var reachable = false
     val streaming get() = peer != null
 
     override fun close() {
@@ -50,6 +54,8 @@ internal class StationLink(private val api: PairApi, private val media: StationM
         try {
             exchange()
         } catch (failure: Exception) {
+            if (reachable) log.add(Event.LOST)
+            reachable = false
             close()
             throw failure
         }
@@ -58,6 +64,8 @@ internal class StationLink(private val api: PairApi, private val media: StationM
     private fun exchange() {
         val sampledAt = SystemClock.elapsedRealtime()
         val beat = api.call("heartbeat", JSONObject().put("connectionId", connectionId))
+        if (!reachable) log.add(Event.CONNECTED)
+        reachable = true
         if (!beat.has("sessionId")) {
             if (session != null) resetSession()
             return
@@ -74,6 +82,15 @@ internal class StationLink(private val api: PairApi, private val media: StationM
             api.send(State(1, current, fresh.snapshot))
         }
         peer?.checkConnection()
+        if (peer != null) {
+            // Bound file reads by the remaining Controller lease, including network delay.
+            val until = sampledAt + 15_000 - (serverMs - beat.getLong("watchingMs"))
+            check(until > SystemClock.elapsedRealtime())
+            if (peer?.heartbeat(beat.getLong("lastContactMs"), until, log) == true) {
+                close()
+                return
+            }
+        }
         peer?.processQuality()
         peer?.reportSafety()
         val active = checkNotNull(session)
@@ -81,7 +98,10 @@ internal class StationLink(private val api: PairApi, private val media: StationM
             // A timer or safety stop can finish the clip without a Controller command.
             if (active.snapshot.status.recording?.current != null && media != null) {
                 val updated = media.status(serverMs)
-                if (updated != active.snapshot.status) api.send(active.publish(updated))
+                if (updated != active.snapshot.status) {
+                    if (updated.recording?.current == null) log.add(Event.STOPPED)
+                    api.send(active.publish(updated))
+                }
             }
             return
         }
@@ -92,14 +112,25 @@ internal class StationLink(private val api: PairApi, private val media: StationM
         val reply = active.handle(request, true, now) { command ->
             when (command) {
                 Command.ReadStatus -> Unit
+                is Command.Intercom -> {
+                    checkNotNull(peer).intercom(command.enabled)
+                    log.add(if (command.enabled) Event.CALL else Event.HANGUP)
+                }
+                is Command.DeleteClip -> {
+                    check(streaming && media != null)
+                    ClipStore(media.directory).delete(command.recordingId, command.clipId)
+                    log.add(Event.DELETED)
+                }
                 is Command.StartRecording -> {
                     check(streaming && media != null)
                     require(command.durationMs == null || command.durationMs <= MAX_SAFE - serverMs - 60_000)
                     media.startRecording(request.requestId, command.durationMs)
+                    log.add(if (media.recording) Event.RECORDING else Event.REJECTED)
                 }
                 is Command.StopRecording -> {
                     check(streaming && media != null)
                     media.stopRecording(command.recordingId)
+                    log.add(Event.STOPPED)
                 }
                 is Command.SwitchLens -> {
                     check(streaming && media != null)
@@ -112,13 +143,24 @@ internal class StationLink(private val api: PairApi, private val media: StationM
                         check(settings.getLong("nowMs") < request.expiresAtMs)
                         val next = RtcPeer(settings, station = media)
                         peer = next
-                        answer = next.answer(beat.getString("offer"))
+                        try {
+                            answer = next.answer(beat.getString("offer"))
+                        } catch (failure: Exception) {
+                            if (BuildConfig.DEBUG) {
+                                failureLocation = generateSequence<Throwable>(failure) { it.cause }.take(3).joinToString {
+                                    it.javaClass.simpleName + " " + it.stackTrace.firstOrNull { line ->
+                                        line.className.startsWith("com.catcam")
+                                    }
+                                }
+                            }
+                            throw failure
+                        }
+                        log.add(Event.LIVE)
                     } else {
                         peer?.close()
                         peer = null
                     }
                 }
-                else -> error("Unsupported command")
             }
             val sampledNow = serverTimeMs(serverMs, sampledAt, SystemClock.elapsedRealtime()) ?: serverMs
             media?.status(sampledNow) ?: active.snapshot.status
@@ -182,7 +224,8 @@ internal class Viewer(
     val currentStatus get() = checkNotNull(controller.snapshot).status
 
     suspend fun change(command: Command): Status {
-        require(command is Command.SwitchLens || command is Command.StartRecording || command is Command.StopRecording)
+        require(command is Command.SwitchLens || command is Command.StartRecording || command is Command.StopRecording ||
+            command is Command.Intercom || command is Command.DeleteClip)
         val current = checkNotNull(scope)
         val previous = checkNotNull(controller.snapshot)
         val now = api.session("watch", current).getLong("nowMs")

@@ -4,6 +4,7 @@ import type { Database } from "firebase-admin/database";
 import { ZodError } from "zod";
 import { apply, Denied, operation } from "./access.ts";
 import { ice, type Relay } from "./ice.ts";
+import { routeCode } from "./codes.ts";
 
 async function readOperation(req: IncomingMessage) {
   if (req.headers["content-type"]?.split(";")[0] !== "application/json") throw new Denied(415);
@@ -46,7 +47,9 @@ export function service(auth: Auth, db: Database, clock = Date.now, relay?: Rela
         owner = { uid: login.uid, email: login.email };
       }
 
-      const stationId = "stationId" in op ? op.stationId : device.uid;
+      const ticket = op.action === "pair" || op.action === "issueCode"
+        ? await routeCode(db, device.uid, op, clock) : undefined;
+      const stationId = ticket?.stationId ?? ("stationId" in op ? op.stationId : device.uid);
       const ref = db.ref("stations").child(stationId);
       let result: object | undefined;
       let denied: Denied | undefined;
@@ -57,7 +60,7 @@ export function service(auth: Auth, db: Database, clock = Date.now, relay?: Rela
         denied = undefined;
         const nowMs = clock();
         try {
-          result = { ...apply(station, device.uid, op, nowMs, owner), nowMs };
+          result = { ...apply(station, device.uid, op, nowMs, owner, ticket), nowMs };
           return station;
         } catch (error) {
           if (!(error instanceof Denied)) throw error;

@@ -12,6 +12,7 @@
     "test": "node --test test/*.test.ts",
     "start": "node build/src/server.js",
     "test:firebase": "firebase emulators:exec --only auth,database --project demo-catcam \"node --test test/firebase.integration.ts\"",
+    "test:standby": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/standby.integration.ts\"",
     "test:phone": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/phone.ts\"",
     "test:media": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/phone.ts --media\"",
     "test:controls": "firebase emulators:exec --only auth,database --project demo-catcam \"node test/phone.ts --media --controls\""

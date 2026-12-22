@@ -1,3 +1,4 @@
+import { fileChecks, sampleClip } from "./clips.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,12 +25,14 @@ export async function mediaPeer(localRelay = true, hostedRelay = false, controls
     relay = { secret, urls: ["turn:127.0.0.1:" + port + "?transport=tcp"], force: false };
   }
   const chrome = await headless();
+  const clips = fileChecks(chrome);
+  const fixture = controls ? sampleClip() : null;
   let start = 0;
   let lastStats: unknown;
   async function negotiate(settings: object, offer?: string): Promise<string> {
     await chrome.evaluate("window.endCall?.()");
     start = performance.now();
-    const args = JSON.stringify([offer ?? null, !!offer, settings, controls]);
+    const args = JSON.stringify([offer ?? null, !!offer, settings, controls, offer ? fixture : null]);
     return chrome.evaluate("(" + answer.toString() + ")(..." + args + ")");
   }
   async function sample(sdp: string, keepAlive = false) {
@@ -95,5 +98,14 @@ export async function mediaPeer(localRelay = true, hostedRelay = false, controls
     assert(sample && sample.freeBytes > 256 * 1024 * 1024 && !sample.blocked);
   }
   const lowStorage = () => chrome.evaluate("window.lowStorage()");
-  return { negotiate, sample, close, relay, port, drop, progress, quality, confirmed, checkSafety, lowStorage };
+  const adjust = (change: object) => chrome.evaluate("window.adjust(" + JSON.stringify(change) + ")");
+  const reply = () => chrome.evaluate("window.reply");
+  const health = () => chrome.evaluate("window.health");
+  const mute = (value: boolean) => chrome.evaluate("window.muteCaller(" + value + ")");
+  const inbound = () => chrome.evaluate("window.sample()");
+  const deleteSample = async (recording: string, clip: string) => {
+    assert.equal(fixture?.clip.name, recording + "-" + clip + ".mp4");
+    await chrome.evaluate("window.deleted = true");
+  };
+  return { clips, adjust, reply, health, mute, inbound, deleteSample, negotiate, sample, close, relay, port, drop, progress, quality, confirmed, checkSafety, lowStorage };
 }
