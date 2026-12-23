@@ -32,6 +32,10 @@ class CameraMedia(override val context: Context, override val directory: File = 
     val callerAudio get() = capture.audibleBlocks.get()
     override var microphone = true
     override var speaker = 100
+        set(value) {
+            call?.ensureAudible(value)
+            field = value
+        }
     override val camera get() = capture.optics?.let {
         CameraSettings(Lens.valueOf(capture.lens.name), it.maxZoom, it.minExposure, it.maxExposure,
             it.flash, it.adjustableFocus, it.zoom, it.exposure, it.torch, it.infinity)
@@ -52,6 +56,7 @@ class CameraMedia(override val context: Context, override val directory: File = 
         }
         display.caller = enabled
     }
+    override fun awaitPlayout() = checkNotNull(call).awaitPlayout(speaker)
     private var lastId: String? = null
     private var deadline: Long? = null
     override val factory get() = capture.factory

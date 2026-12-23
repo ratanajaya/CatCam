@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -23,14 +24,19 @@ class RuntimeActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF88E2CE), surface = Color(0xFF101C20)
             )) {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())
-                        .padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(title, style = MaterialTheme.typography.headlineLarge)
-                        Pairing(station = packageName == "com.catcam.station")
-                    }
+                Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    Pairing(title, station = packageName == "com.catcam.station")
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun AppScreen(title: String, content: @Composable () -> Unit) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineLarge)
+        content()
     }
 }

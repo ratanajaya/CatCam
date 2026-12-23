@@ -3,9 +3,12 @@ package com.catcam.shared
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -15,13 +18,15 @@ import org.json.JSONObject
 import java.util.Date
 
 @Composable
-internal fun Pairing(station: Boolean) {
-    if (BuildConfig.ENDPOINT.isBlank() || BuildConfig.FIREBASE_KEY.isBlank()) {
-        Text("The Cat Cam service is not configured in this build.")
-        if (!station) return
-    }
+internal fun Pairing(title: String, station: Boolean) {
+    val configured = BuildConfig.ENDPOINT.isNotBlank() && BuildConfig.FIREBASE_KEY.isNotBlank()
     val api = (LocalContext.current.applicationContext as CatCamApp).deviceApi
-    if (station) StationPairing(api) else ControllerPairing(api)
+    if (station || !configured) {
+        AppScreen(title) {
+            if (!configured) Text("The Cat Cam service is not configured in this build.")
+            if (station) StationPairing(api)
+        }
+    } else ControllerPairing(title, api)
 }
 
 @Composable
@@ -40,7 +45,7 @@ private fun StationPairing(api: PairApi) {
     var permissionNotice by remember { mutableStateOf("") }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         permissionNotice = if (result.size == 2 && result.values.all { it }) "Camera and microphone allowed"
-            else "Live View needs camera and microphone access. Check Android settings."
+            else "The Station needs camera and microphone access. Check Android settings."
     }
     var paired by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("Connecting…") }
@@ -100,9 +105,9 @@ private fun StationPairing(api: PairApi) {
                     try {
                         withContext(Dispatchers.IO) { link.heartbeat() }
                         message = when {
-                            link.streaming && media.recording -> "Live View active • Recording"
-                            media.recording -> "Recording • Waiting for a request"
-                            link.streaming -> "Live View active"
+                            link.streaming && media.recording -> "CCTV active • Recording on Station"
+                            media.recording -> "Recording on Station • Controller disconnected"
+                            link.streaming -> "CCTV active • Live only"
                             else -> "Connected • Waiting for a request"
                         }
                     } catch (e: CancellationException) {
@@ -188,12 +193,10 @@ private fun RevokeButton(enabled: Boolean, unpair: () -> Unit) {
 }
 
 @Composable
-private fun ControllerPairing(api: PairApi) {
+private fun ControllerPairing(title: String, api: PairApi) {
     val prefs = LocalContext.current.getSharedPreferences("pairing", Context.MODE_PRIVATE)
     var stationId by remember { mutableStateOf(prefs.getString("station", null)) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
+    var selection by remember(stationId) { mutableStateOf<ViewerPanel?>(null) }
     DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
             if (key == "station") stationId = store.getString(key, null)
@@ -203,6 +206,20 @@ private fun ControllerPairing(api: PairApi) {
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
+    val selected = selection
+    val id = stationId
+    if (selected != null && id != null) {
+        LiveView(api, id, initialPanel = selected) { selection = null }
+    } else AppScreen(title) {
+        ControllerHome(api, id) { selection = it }
+    }
+}
+
+@Composable
+private fun ControllerHome(api: PairApi, stationId: String?, open: (ViewerPanel) -> Unit) {
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     // Also populate the public installation ID on upgrades from Controller v2.
     LaunchedEffect(api) {
         while (isActive) {
@@ -226,15 +243,24 @@ private fun ControllerPairing(api: PairApi) {
         return
     }
     stationId?.let { id ->
-        var watching by remember(id) { mutableStateOf(false) }
-        if (watching) {
-            LiveView(api, id) { watching = false }
-            return
+        Text("Choose a mode", style = MaterialTheme.typography.titleLarge)
+        ViewerPanel.entries.forEach { mode ->
+            if (mode.description != null) {
+                OutlinedCard(onClick = { open(mode) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(mode.title, style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary)
+                        Text(mode.description, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
         }
-        Text("Cat Cam Station", style = MaterialTheme.typography.titleLarge)
-        Text("Open Live View for Intercom, Station recordings and remote settings.")
-        Button(enabled = !busy, onClick = { watching = true }) { Text("Start Live View") }
-        Button(enabled = !busy, onClick = {
+        Text("Station clips and settings also open the live camera.", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !busy, onClick = { open(ViewerPanel.CLIPS) }) { Text("Station clips") }
+            OutlinedButton(enabled = !busy, onClick = { open(ViewerPanel.MANAGE) }) { Text("Manage Station") }
+        }
+        OutlinedButton(enabled = !busy, onClick = {
             busy = true
             message = "Checking Station…"
             scope.launch {

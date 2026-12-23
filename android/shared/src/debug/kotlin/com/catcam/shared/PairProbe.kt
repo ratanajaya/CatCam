@@ -10,10 +10,6 @@ import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.Modifier
 import java.io.File
 import java.util.UUID
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +31,8 @@ open class PairProbe : Instrumentation() {
     protected val controls get() = args.getString("controls") == "true"
     protected val extended get() = controls && args.getString("scenario") != "monitor"
     private val featuresOnly get() = args.getString("scenario") == "features"
+    private val callOnly get() = args.getString("scenario") == "call"
+    private val isStation get() = targetContext.packageName.removeSuffix(".displayprobe") == "com.catcam.station"
     private lateinit var hostActivity: PairProbeActivity
     private val hosted get() = args.getString("hosted") == "true"
     private val relayTest get() = args.getString("relay") == "true"
@@ -61,7 +59,7 @@ open class PairProbe : Instrumentation() {
             }
             if (args.getString("deniedOnly") == "true") {
                 check(targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PERMISSION_DENIED)
-                if (targetContext.packageName == "com.catcam.station") {
+                if (isStation) {
                     check(runCatching { targetContext.applicationContext.let { it as CatCamApp }.stationMedia()!!.use {
                         it.live(object : org.webrtc.CapturerObserver {
                             override fun onCapturerStarted(success: Boolean) {}
@@ -72,10 +70,10 @@ open class PairProbe : Instrumentation() {
                 } else {
                     val egl = EglBase.create()
                     try {
-                        RtcPeer(JSONObject("""{"iceServers":[],"iceTransportPolicy":"all"}"""), egl = egl.eglBaseContext).use {
+                        RtcPeer(JSONObject("""{"iceServers":[],"iceTransportPolicy":"all"}"""), targetContext, egl = egl.eglBaseContext).use {
                             it.offer()
-                            check(!it.startCaller(targetContext, true))
-                            check(!it.startCaller(targetContext, false))
+                            check(!it.startCaller(true))
+                            check(!it.startCaller(false))
                         }
                     } finally { egl.release() }
                 }
@@ -102,7 +100,7 @@ open class PairProbe : Instrumentation() {
                 check(targetContext.checkSelfPermission(android.Manifest.permission.CAMERA) == PERMISSION_DENIED)
                 check(targetContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PERMISSION_DENIED)
             }
-            if (targetContext.packageName == "com.catcam.station") {
+            if (isStation) {
                 val challenge = client().call("issueCode")
                 step = "refresh"
                 val api = client()
@@ -168,6 +166,7 @@ open class PairProbe : Instrumentation() {
     }
 
     protected open fun counters(source: StationMedia) = 0 to 0
+    protected open fun speakerTone(): String = "unavailable"
 
     // Simulate the decoder's external texture without camera access or a server.
     private fun displayProbe(unsharedControl: Boolean) {
@@ -182,7 +181,7 @@ open class PairProbe : Instrumentation() {
             helper.startListening(display.video)
             runOnMainSync {
                 display.caller = true
-                hostActivity.setContent { MaterialTheme { StationScreen(display) } }
+                hostActivity.setContent { MaterialTheme { StationScreen(display, dedicated = true, exit = {}) } }
             }
             waitForIdleSync()
             fun draw() {
@@ -192,6 +191,7 @@ open class PairProbe : Instrumentation() {
             }
             repeat(8) { draw(); Thread.sleep(100) }
             checkCallerPicture { draw() }
+            checkExitLayout()
         } finally {
             helper.stopListening()
             runOnMainSync { display.caller = false }
@@ -203,21 +203,72 @@ open class PairProbe : Instrumentation() {
         }
     }
 
+    private fun checkExitLayout() {
+        fun exitBounds(node: AccessibilityNodeInfo): Rect? {
+            if (!node.refresh() || node.packageName != targetContext.packageName) return null
+            if (node.text?.toString() == "Hold to exit kiosk" && node.isVisibleToUser) {
+                return Rect().also { node.getBoundsInScreen(it) }
+            }
+            return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::exitBounds) }
+        }
+        val automation = uiAutomation
+        val exit = (1..25).firstNotNullOfOrNull {
+            Thread.sleep(100)
+            automation.rootInActiveWindow?.let(::exitBounds)
+        }
+        checkNotNull(exit) { "Exit control not found" }
+        val picture = Rect()
+        runOnMainSync {
+            val video = renderers().single()
+            val (x, y) = IntArray(2).also { video.getLocationOnScreen(it) }
+            picture.set(x, y, x + video.width, y + video.height)
+        }
+        measurements += "video=${picture.toShortString()} exit=${exit.toShortString()} "
+        check(!picture.isEmpty && !exit.isEmpty && picture.bottom <= exit.top) { "Exit covers caller" }
+    }
+
+    private fun renderers(): List<org.webrtc.SurfaceViewRenderer> = buildList {
+        fun visit(view: android.view.View) {
+            if (view is org.webrtc.SurfaceViewRenderer && view.isShown) add(view)
+            if (view is android.view.ViewGroup) {
+                for (i in 0 until view.childCount) visit(view.getChildAt(i))
+            }
+        }
+        android.view.inspector.WindowInspector.getGlobalWindowViews().forEach(::visit)
+    }
+
+    private fun checkSelfView(expected: Boolean) {
+        val frame = CountDownLatch(1)
+        val remote = Rect()
+        val preview = Rect()
+        fun measure(view: android.view.View, result: Rect) {
+            val (x, y) = IntArray(2).also { view.getLocationOnScreen(it) }
+            result.set(x, y, x + view.width, y + view.height)
+        }
+        waitForIdleSync()
+        runOnMainSync {
+            val views = renderers()
+            views.singleOrNull { it.contentDescription == "Station camera" }?.let { measure(it, remote) }
+            views.singleOrNull { it.contentDescription == "Your camera" }?.let { self ->
+                measure(self, preview)
+                self.addFrameListener({ frame.countDown() }, 0f)
+            }
+        }
+        check(!remote.isEmpty && !preview.isEmpty == expected)
+        if (expected) {
+            measurements += "station=${remote.toShortString()} self=${preview.toShortString()} "
+            check(remote.contains(preview)) { "Self view is outside the Station picture" }
+            check(preview.width() < remote.width() && preview.height() < remote.height())
+            check(frame.await(3, SECONDS)) { "No self-view frames" }
+        }
+    }
+
     // receiver.mjs sends a magenta canvas with a moving cyan stripe. A decoder
     // frame count alone also passes when GL cannot sample the decoder texture.
     private fun checkCallerPicture(requestFrame: () -> Unit = {}) {
         val result = CompletableFuture<Boolean>()
         runOnMainSync {
-            fun find(view: android.view.View): org.webrtc.SurfaceViewRenderer? {
-                if (view is org.webrtc.SurfaceViewRenderer && view.isShown) return view
-                if (view is android.view.ViewGroup) {
-                    for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
-                }
-                return null
-            }
-            val renderer = android.view.inspector.WindowInspector.getGlobalWindowViews()
-                .firstNotNullOfOrNull(::find)
-            checkNotNull(renderer).addFrameListener({ frame ->
+            renderers().single().addFrameListener({ frame ->
                 try {
                     val colors = IntArray(frame.width * frame.height)
                     frame.getPixels(colors, 0, frame.width, 0, 0, frame.width, frame.height)
@@ -243,24 +294,42 @@ open class PairProbe : Instrumentation() {
             peer("call", body)
             link.heartbeat()
             peer("calling", body)
-            check(source.display.caller == value && source.recording && link.streaming)
+            check(source.display.caller == value && source.recording == !callOnly && link.streaming)
         }
+        val initial = counters(source).second
         enable(true)
         Thread.sleep(2200)
         link.heartbeat()
         val (frames, blocks) = counters(source)
-        measurements += "caller=$frames/$blocks "
-        check(frames > 0 && blocks > 0)
+        measurements += "callerFrames=$frames audioBlocks=${blocks - initial} "
+        check(frames > 0 && blocks > initial)
         checkCallerPicture()
+        if (callOnly) {
+            step = "exit layout"
+            checkExitLayout()
+            val audio = targetContext.getSystemService(android.media.AudioManager::class.java)
+            check(audio.mode == android.media.AudioManager.MODE_IN_COMMUNICATION)
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                check(audio.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                measurements += "speaker=true volume=${audio.getStreamVolume(android.media.AudioManager.STREAM_VOICE_CALL)} "
+            }
+            measurements += "playingDb=${speakerTone()} "
+        }
         if (!loss) {
             peer("mute", JSONObject().put("muted", true))
             Thread.sleep(700)
             val start = counters(source).second
             Thread.sleep(1600)
-            check(counters(source).second - start < 10)
+            val muted = counters(source).second - start
+            measurements += "mutedBlocks=$muted "
+            if (callOnly) measurements += "mutedDb=${speakerTone()} "
+            check(muted < 10)
             peer("mute", JSONObject().put("muted", false))
             Thread.sleep(1800)
-            check(counters(source).second > start + 50)
+            val resumed = counters(source).second - start - muted
+            measurements += "resumedBlocks=$resumed "
+            if (callOnly) measurements += "resumedDb=${speakerTone()} "
+            check(resumed > 50)
             enable(false)
             Thread.sleep(1600)
             link.heartbeat()
@@ -271,6 +340,30 @@ open class PairProbe : Instrumentation() {
         val claimed = peer("claim", challenge)
         val id = api.call("inspect").getString("controllerId")
         check(claimed.getString("controllerId") == id)
+        if (callOnly) {
+            check(!hosted && targetContext.packageName == "com.catcam.station.displayprobe")
+            val app = targetContext.applicationContext as CatCamApp
+            checkNotNull(app.stationMedia()).use { source ->
+                runOnMainSync {
+                    // Render the kiosk controls without changing device policy or locking the phone.
+                    hostActivity.setContent { MaterialTheme { StationScreen(source.display, dedicated = true, exit = {}) } }
+                }
+                StationLink(api, source).use { link ->
+                    link.heartbeat()
+                    peer("open")
+                    link.heartbeat()
+                    peer("live")
+                    link.heartbeat()
+                    check(link.streaming)
+                    peer("sample")
+                    call(link, source, false)
+                    check(!source.display.caller && link.streaming && !source.recording)
+                }
+            }
+            api.call("revoke", JSONObject().put("controllerId", id))
+            peer("revoked")
+            return
+        }
         if (media) {
             run {
                 step = "record"
@@ -460,7 +553,7 @@ open class PairProbe : Instrumentation() {
                 viewer.use {
                     val frames = CountDownLatch(8)
                     step = "viewer relay=$relay"
-                    runBlocking { viewer.start(egl.eglBaseContext) { frames.countDown() } }
+                    runBlocking { viewer.start(targetContext, egl.eglBaseContext) { frames.countDown() } }
                     step = "frames relay=$relay"
                     val received = frames.await(15, SECONDS)
                     if (!received) {
@@ -566,32 +659,44 @@ open class PairProbe : Instrumentation() {
         runOnMainSync {
             host.setContent {
                 MaterialTheme {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        LiveView(api, id, downloads) { ended.countDown() }
-                    }
+                    LiveView(api, id, downloads) { ended.countDown() }
                 }
             }
         }
-        find("Retry Live View")
+        find("Retry connection")
         peer("online")
         peer("sender", JSONObject().put("ui", true))
-        find("Retry Live View", true)
+        find("Retry connection", true)
         find("Front camera")
         if (extended) {
-            find("Intercom", true)
-            find("Start Video Intercom", true)
-            find("Video Intercom active")
+            find("Video Call", true)
+            find("Start video call", true)
+            find("Video call active")
             val until = SystemClock.elapsedRealtime() + 8000
             while (!peer("caller").getBoolean("ready")) {
                 check(SystemClock.elapsedRealtime() < until)
                 Thread.sleep(250)
             }
+            checkSelfView(true)
             find("Mute mic", true)
             find("Unmute mic", true)
             find("Hang up", true)
+            find("Start voice call")
+            checkSelfView(false)
             find("Start voice call", true)
             find("Voice call active")
+            checkSelfView(false)
             find("Hang up", true)
+            if (callOnly) {
+                find("Start video call")
+                checkSelfView(false)
+                measurements += "selfView=true voiceOnly=true hangup=true "
+                find("Disconnect", true)
+                check(ended.await(3, SECONDS))
+                runOnMainSync { host.setContent {} }
+                waitForIdleSync()
+                return
+            }
             find("Manage", true)
             find("Battery 76% · Charging · 31.0 °C")
             find("No torch on this lens")
@@ -607,7 +712,7 @@ open class PairProbe : Instrumentation() {
             find("Delete clip", true)
             find("No clips here")
             check(ClipStore(downloads).list().size == 1)
-            find("Monitor", true)
+            find("CCTV", true)
             measurements += "intercom=true voiceOnly=true preview=true delete=true "
         }
         find("Mute", true)
@@ -618,14 +723,17 @@ open class PairProbe : Instrumentation() {
         find("720p", true)
         find("Quality unavailable. Current limits kept. Try again.")
         find("Live limits · 180p · 10 fps · 350 kbps")
+        find("Record Video", true)
         find("1024 MiB free • 256 MiB reserved")
         find("5 min", true)
-        find("Start recording", true)
+        find("Start recording on Station", true)
         find("Recording • Clip 1 · Front")
         val deadline = deadlineLabel(peer("deadline").getLong("deadlineMs"))
         find(deadline)
+        find("CCTV", true)
         find("Use rear camera", true)
         find("Rear camera")
+        find("Record Video", true)
         find("Saved on Station · 1 Front")
         find("Recording • Clip 2 · Rear")
         peer("interrupt")
@@ -639,7 +747,7 @@ open class PairProbe : Instrumentation() {
         peer("lowStorage")
         find("Low storage • Free up space on the Station")
         find("128 MiB free • 256 MiB reserved")
-        find("End Live View", true)
+        find("Disconnect", true)
         check(ended.await(3, SECONDS))
         runOnMainSync { host.setContent {} }
         waitForIdleSync()
@@ -657,7 +765,7 @@ open class PairProbe : Instrumentation() {
         val result = runBlocking { api.readStatus(stationId) }
         check(result.snapshot?.revision == 1L && !result.snapshot.status.liveView)
         try {
-            if (media) receive(api, stationId)
+            if (media && !callOnly) receive(api, stationId)
             if (controls) liveScreen(api, stationId, host)
         } finally {
             if (extended && downloads.exists()) {

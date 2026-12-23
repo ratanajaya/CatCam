@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createInterface } from "node:readline";
 import type { Relay } from "../src/ice.ts";
 
-export async function mediaPeer(localRelay = true, hostedRelay = false, controls = false) {
+export async function mediaPeer(localRelay = true, hostedRelay = false, controls = false, portrait = false) {
   const tools = "../../tools/webrtc-peer/";
   const { headless } = await import(tools + "chrome.mjs");
   const { answer, checkProgress } = await import(tools + "receiver.mjs");
@@ -32,7 +32,7 @@ export async function mediaPeer(localRelay = true, hostedRelay = false, controls
   async function negotiate(settings: object, offer?: string): Promise<string> {
     await chrome.evaluate("window.endCall?.()");
     start = performance.now();
-    const args = JSON.stringify([offer ?? null, !!offer, settings, controls, offer ? fixture : null]);
+    const args = JSON.stringify([offer ?? null, !!offer, settings, controls, offer ? fixture : null, portrait]);
     return chrome.evaluate("(" + answer.toString() + ")(..." + args + ")");
   }
   async function sample(sdp: string, keepAlive = false) {
@@ -102,10 +102,14 @@ export async function mediaPeer(localRelay = true, hostedRelay = false, controls
   const reply = () => chrome.evaluate("window.reply");
   const health = () => chrome.evaluate("window.health");
   const mute = (value: boolean) => chrome.evaluate("window.muteCaller(" + value + ")");
+  const measureTone = async (phase: string) => {
+    // Echo cancellation can attenuate the return, so this is diagnostic only.
+    console.log({ phase, ...await chrome.evaluate("window.returnTone()") });
+  };
   const inbound = () => chrome.evaluate("window.sample()");
   const deleteSample = async (recording: string, clip: string) => {
     assert.equal(fixture?.clip.name, recording + "-" + clip + ".mp4");
     await chrome.evaluate("window.deleted = true");
   };
-  return { clips, adjust, reply, health, mute, inbound, deleteSample, negotiate, sample, close, relay, port, drop, progress, quality, confirmed, checkSafety, lowStorage };
+  return { clips, adjust, reply, health, mute, measureTone, inbound, deleteSample, negotiate, sample, close, relay, port, drop, progress, quality, confirmed, checkSafety, lowStorage };
 }

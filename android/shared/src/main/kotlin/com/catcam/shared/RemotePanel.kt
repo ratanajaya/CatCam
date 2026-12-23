@@ -50,13 +50,15 @@ internal fun StationScreen(display: StationDisplay?, dedicated: Boolean = false,
                     renderer.release()
                 }
             }
-            Box(Modifier.fillMaxSize().background(Color.Black)) {
-                AndroidView({ renderer }, Modifier.fillMaxSize())
-                if (dedicated && exit != null) {
-                    ExitGesture(Modifier.align(Alignment.TopEnd).safeDrawingPadding(), exit)
+            Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    AndroidView({ renderer }, Modifier.fillMaxSize().wrapContentSize())
                 }
-                Text("Intercom active", color = Color.White, modifier = Modifier.align(Alignment.BottomCenter)
-                    .safeDrawingPadding().background(Color.Black).padding(12.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Call in progress", color = Color.White, modifier = Modifier.weight(1f))
+                    if (dedicated && exit != null) ExitGesture(request = exit)
+                }
             }
         }
     }
@@ -104,8 +106,8 @@ internal fun RemotePanel(health: Health?, enabled: Boolean, submit: (Change) -> 
         if (camera.flash) toggle(Setting.TORCH, "Torch", camera.torch) else Text("No torch on this lens")
     }
     toggle(Setting.MIC, "Send room audio to Controller", health.microphone)
-    Text("Local Recording keeps room audio.", style = MaterialTheme.typography.bodySmall)
-    adjust(Setting.SPEAKER, "Intercom speaker %", health.speaker, 0, 100)
+    Text("Station recordings keep room audio.", style = MaterialTheme.typography.bodySmall)
+    adjust(Setting.SPEAKER, "Station call speaker %", health.speaker, 0, 100)
     adjust(Setting.BRIGHTNESS, "Display brightness %", health.brightness.takeIf { it > 0 } ?: 50, 5, 100)
     if (health.brightness < 0) Text("Using system brightness")
     else TextButton(enabled = enabled, onClick = { send(Setting.BRIGHTNESS, -1) }) { Text("Use system brightness") }
@@ -113,6 +115,6 @@ internal fun RemotePanel(health: Health?, enabled: Boolean, submit: (Change) -> 
     HorizontalDivider()
     Text("Recent Station events", style = MaterialTheme.typography.titleMedium)
     health.events.asReversed().forEach { Text(timestamp(it.at) + " · " + it.event.name.lowercase()) }
-    Text("Restarting the connection ends Intercom. Live View will reconnect and Local Recording continues.")
+    Text("Restarting ends the call. CCTV reconnects automatically and the Station keeps recording.")
     OutlinedButton(enabled = enabled, onClick = { send(Setting.RESTART, 1) }) { Text("Restart connection") }
 }

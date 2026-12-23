@@ -10,11 +10,13 @@ The **Station** stays at home. The **Controller** is my everyday phone. Both run
 
 [Architecture](_docs/ARCHITECTURE.md) · [Deployment](infra/README.md)
 
-## What happens when I call
+## Choose a mode on the Controller
 
-1. **Look in.** Live View opens the Station’s camera and microphone. I can switch lenses, adjust zoom and exposure, or lower the stream quality on a slow connection.
-2. **Say hello.** Video Intercom puts my face on the Station’s screen and my voice on its speaker. Hanging up takes me straight back to watching the room.
-3. **Keep the good part.** A recording captures the room and both sides of the conversation. My face stays out of the saved video. Clips live on the Station until I choose to download or delete them.
+1. **CCTV** lets me watch and listen while connected. I can switch lenses, adjust zoom and exposure, or lower the stream quality. Watching alone saves nothing.
+2. **Record Video** saves clips on the Station. I can choose **Until stopped** or set a timer. Recording continues after I disconnect, subject to storage and temperature limits.
+3. **Video Call** puts my face on the Station’s screen and my voice on its speaker. I see the room with my own camera in a small mirrored window. I can also start a voice call. Hanging up leaves the live view open.
+
+The controls work together. During a video call, tap **Controls** → **Record Video**, choose a duration, then tap **Start recording on Station**. The clip includes the room and both voices. My face stays out of the saved video. Downloading a clip leaves the original on the Station until I delete it.
 
 ## The recording outlives the call
 

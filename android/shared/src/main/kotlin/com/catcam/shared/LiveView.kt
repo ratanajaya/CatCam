@@ -3,12 +3,18 @@ package com.catcam.shared
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -21,8 +27,30 @@ import com.catcam.shared.session.Status
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import org.webrtc.EglBase
+import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 import java.util.concurrent.atomic.AtomicLong
+
+internal enum class ViewerPanel(val title: String, val description: String? = null) {
+    CCTV("CCTV", "Watch and listen live while connected. No cloud recording."),
+    RECORD("Record Video", "Save clips on the Station until stopped or for a set time, even after you disconnect."),
+    CALL("Video Call", "Talk and see each other. The Station answers automatically."),
+    CLIPS("Clips"),
+    MANAGE("Manage")
+}
+
+internal fun Status.sessionLabel(video: Boolean): String {
+    val mode = when {
+        !intercom -> "CCTV"
+        video -> "Video call active"
+        else -> "Voice call active"
+    }
+    return when {
+        recording?.current != null -> "$mode · Recording on Station"
+        !intercom -> "$mode · Live only"
+        else -> mode
+    }
+}
 
 private sealed interface Adjustment {
     data class Quality(val value: LiveQuality) : Adjustment
@@ -35,10 +63,20 @@ private sealed interface Adjustment {
 
 @Composable
 internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.io.File(LocalContext.current.filesDir, "downloads"),
+                      initialPanel: ViewerPanel = ViewerPanel.CCTV,
                       stop: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val renderer = remember { SurfaceViewRenderer(context) }
+    val renderer = remember { SurfaceViewRenderer(context).apply {
+        contentDescription = "Station camera"
+        setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+    } }
+    val self = remember { SurfaceViewRenderer(context).apply {
+        contentDescription = "Your camera"
+        setZOrderMediaOverlay(true)
+        setMirror(true)
+        setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+    } }
     var label by remember { mutableStateOf("Connecting…") }
     var status by remember { mutableStateOf<Status?>(null) }
     var safety by remember { mutableStateOf<RecordingSafety?>(null) }
@@ -51,84 +89,93 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
     var health by remember { mutableStateOf<Health?>(null) }
     var muted by remember { mutableStateOf(false) }
     var video by remember { mutableStateOf(false) }
-    var panel by remember { mutableIntStateOf(0) }
+    var panel by remember { mutableStateOf(initialPanel) }
+    var expanded by remember { mutableStateOf(false) }
     var libraryVersion by remember { mutableIntStateOf(0) }
     val retry = remember { Channel<Unit>(Channel.CONFLATED) }
 
-    AndroidView(factory = { renderer }, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-    Text(label)
-    if (failed) Button(onClick = { retry.trySend(Unit) }) { Text("Retry Live View") }
-    status?.let { current ->
-        fun change(change: Adjustment) {
-            if (busy) return
-            busy = true
-            label = when ((change as? Adjustment.Remote)?.command) {
-                is Command.StartRecording -> "Starting recording…"
-                is Command.StopRecording -> "Saving clip…"
-                is Command.DeleteClip -> "Deleting clip…"
-                else -> "Applying change…"
-            }
-            if (controls?.trySend(change)?.isSuccess != true) busy = false
+    fun change(change: Adjustment) {
+        if (busy || controls?.trySend(change)?.isSuccess != true) return
+        busy = true
+        label = when ((change as? Adjustment.Remote)?.command) {
+            is Command.StartRecording -> "Starting recording…"
+            is Command.StopRecording -> "Saving clip…"
+            is Command.DeleteClip -> "Deleting clip…"
+            is Command.Intercom -> "Hanging up…"
+            else -> if (change is Adjustment.Call) "Calling Station…" else "Applying change…"
         }
-        if (current.intercom) {
-            Text(if (video) "Video Intercom active" else "Voice call active")
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(enabled = !busy, onClick = { change(Adjustment.MuteCaller) }) {
-                    Text(if (muted) "Unmute mic" else "Mute mic")
-                }
-                Button(enabled = !busy, onClick = { change(Adjustment.Remote(Command.Intercom(false))) }) {
-                    Text("Hang up")
-                }
-            }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Monitor", "Intercom", "Clips", "Manage").forEachIndexed { index, title ->
-                FilterChip(selected = panel == index, onClick = { panel = index }, label = { Text(title) })
-            }
-        }
-        when (panel) {
-            0 -> LiveControls(current, safety, quality, sound, !busy, ::change)
-            1 -> if (!current.intercom) {
-                var requested by remember { mutableStateOf<Boolean?>(null) }
-                val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-                    val wantVideo = requested ?: return@rememberLauncherForActivityResult
-                    requested = null
-                    if (it[Manifest.permission.RECORD_AUDIO] == true && (!wantVideo || it[Manifest.permission.CAMERA] == true))
-                        change(Adjustment.Call(wantVideo))
-                    else label = "Allow microphone access for calls and camera access for video in Android settings."
-                }
-                Text("The Station answers automatically. If recording, it saves both voices and only its own video.")
-                for (withVideo in listOf(true, false)) {
-                    Button(enabled = !busy && requested == null, onClick = {
-                        val needs = if (withVideo) arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-                            else arrayOf(Manifest.permission.RECORD_AUDIO)
-                        if (needs.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
-                            change(Adjustment.Call(withVideo))
-                        else {
-                            requested = withVideo
-                            permissions.launch(needs)
+    }
+
+    val call = status?.takeIf { it.intercom }
+    val calling = call != null
+    val fullScreen = calling && expanded
+    BackHandler { if (fullScreen) expanded = false else stop() }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compactHeight = minOf(maxWidth * 9 / 16, maxHeight * 0.38f)
+        Column(Modifier.fillMaxSize()) {
+            CallVideo(renderer, self.takeIf { calling && video },
+                Modifier.fillMaxWidth().then(if (fullScreen) Modifier.weight(1f) else Modifier.height(compactHeight)))
+            Column(Modifier.fillMaxWidth().then(if (fullScreen) Modifier else Modifier.weight(1f))
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                status?.let { Text(it.sessionLabel(video), style = MaterialTheme.typography.titleMedium) }
+                if (label.isNotEmpty()) Text(label)
+                if (failed) Button(onClick = { retry.trySend(Unit) }) { Text("Retry connection") }
+                if (call != null) {
+                    if (health?.speaker == 0) {
+                        TextButton(enabled = !busy, onClick = {
+                            change(Adjustment.Manage(Change(Setting.SPEAKER, 100, call.lens)))
+                        }) { Text("Unmute Station speaker") }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = { expanded = !expanded }) {
+                            Text(if (fullScreen) "Controls" else "Full screen")
                         }
-                    }) { Text(if (withVideo) "Start Video Intercom" else "Start voice call") }
-                }
-            }
-            2 -> key(libraryVersion) {
-                if (health == null) Text("Waiting for Station…")
-                else peer?.let { active ->
-                    Library(active.library, directory, !busy) {
-                        change(Adjustment.Remote(Command.DeleteClip(it.recordingId, it.clipId)))
+                        OutlinedButton(enabled = !busy, onClick = { change(Adjustment.MuteCaller) }) {
+                            Text(if (muted) "Unmute mic" else "Mute mic")
+                        }
+                        Button(enabled = !busy, colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                            onClick = { change(Adjustment.Remote(Command.Intercom(false))) }) { Text("Hang up") }
                     }
                 }
+                if (!fullScreen) {
+                    status?.let { current ->
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ViewerPanel.entries.forEach { option ->
+                                FilterChip(selected = panel == option, onClick = { panel = option },
+                                    label = { Text(option.title) })
+                            }
+                        }
+                        when (panel) {
+                            ViewerPanel.CCTV -> LiveControls(current, quality, sound, !busy, ::change)
+                            ViewerPanel.RECORD -> RecordingControls(current.recording, safety, !busy) {
+                                change(Adjustment.Remote(it))
+                            }
+                            ViewerPanel.CALL -> if (!calling) CallOptions(!busy, ::change) { label = it }
+                            ViewerPanel.CLIPS -> key(libraryVersion) {
+                                if (health == null) Text("Waiting for Station…")
+                                else peer?.let { active ->
+                                    Library(active.library, directory, !busy) {
+                                        change(Adjustment.Remote(Command.DeleteClip(it.recordingId, it.clipId)))
+                                    }
+                                }
+                            }
+                            ViewerPanel.MANAGE -> RemotePanel(health, !busy) { change(Adjustment.Manage(it)) }
+                        }
+                        Unit
+                    }
+                    OutlinedButton(onClick = stop) { Text(if (calling) "End call and disconnect" else "Disconnect") }
+                }
             }
-            3 -> RemotePanel(health, !busy) { change(Adjustment.Manage(it)) }
         }
-        Unit
     }
-    OutlinedButton(onClick = stop) { Text("End Live View") }
 
     LaunchedEffect(id, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val egl = EglBase.create()
             renderer.init(egl.eglBaseContext, null)
+            self.init(egl.eglBaseContext, null)
             var connected = false
             try {
                 while (isActive) {
@@ -141,7 +188,7 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
                             val first = CompletableDeferred<Unit>()
                             val lastFrame = AtomicLong()
                             val initial = withContext(Dispatchers.IO) {
-                                viewer.start(egl.eglBaseContext, sound) { frame ->
+                                viewer.start(context, egl.eglBaseContext, sound) { frame ->
                                     renderer.onFrame(frame)
                                     lastFrame.set(SystemClock.elapsedRealtime())
                                     first.complete(Unit)
@@ -152,7 +199,7 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
                             controls = changes
                             peer = viewer.peer
                             status = initial.status
-                            label = "Live View"
+                            label = ""
                             if (quality != LiveQuality.STANDARD) {
                                 busy = true
                                 changes.trySend(Adjustment.Quality(quality))
@@ -169,48 +216,62 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
                                         val applied = withContext(Dispatchers.IO) {
                                             viewer.peer.management?.request(change.value) == true
                                         }
-                                        if (applied) "Live View" else "Setting unavailable. Refresh and try again."
+                                        if (applied) "" else "Setting unavailable. Refresh and try again."
                                     }
                                     is Adjustment.Call -> {
                                         val started = withContext(Dispatchers.IO) {
-                                            viewer.peer.startCaller(context.applicationContext, change.video)
+                                            viewer.peer.startCaller(change.video, self)
                                         }
-                                        if (!started) "Call unavailable. Check the microphone and camera."
+                                        if (!started) {
+                                            self.clearImage()
+                                            "Call unavailable. Check the microphone and camera."
+                                        }
                                         else {
                                             status = withContext(Dispatchers.IO) { viewer.change(Command.Intercom(true)) }
-                                            check(status?.intercom == true)
-                                            muted = false
-                                            video = change.video
-                                            "Live View"
+                                            if (status?.intercom != true) {
+                                                withContext(Dispatchers.IO) { viewer.peer.stopCaller() }
+                                                self.clearImage()
+                                                "The Station couldn’t start call audio. Check its speaker and try again."
+                                            } else {
+                                                muted = false
+                                                video = change.video
+                                                expanded = change.video
+                                                ""
+                                            }
                                         }
                                     }
                                     Adjustment.MuteCaller -> {
                                         withContext(Dispatchers.IO) { viewer.peer.muteCaller(!muted) }
                                         muted = !muted
-                                        "Live View"
+                                        ""
                                     }
                                     Adjustment.Audio -> {
                                         withContext(Dispatchers.IO) { viewer.peer.pc.setAudioPlayout(!sound) }
                                         sound = !sound
-                                        "Live View"
+                                        ""
                                     }
                                     is Adjustment.Quality -> {
                                         if (withContext(Dispatchers.IO) { viewer.peer.requestQuality(change.value) }) {
                                             quality = change.value
-                                            "Live View"
+                                            ""
                                         } else "Quality unavailable. Current limits kept. Try again."
                                     }
                                     is Adjustment.Remote -> {
                                         val command = change.command
                                         if (command is Command.Intercom && !command.enabled) {
                                             withContext(Dispatchers.IO) { viewer.peer.stopCaller() }
+                                            self.clearImage()
                                         }
                                         val updated = withContext(Dispatchers.IO) { viewer.change(command) }
                                         status = updated
+                                        if (!updated.intercom) {
+                                            video = false
+                                            expanded = false
+                                        }
                                         if (command is Command.DeleteClip) libraryVersion++
                                         if (command is Command.SwitchLens && updated.lens != command.lens)
                                             "Camera change failed. Check the Station and try again."
-                                        else "Live View"
+                                        else ""
                                     }
                                 }
                                 busy = false
@@ -223,9 +284,13 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
                             status = null
                             safety = null
                             busy = false
-                            label = "Live View disconnected"
-                            renderer.clearImage()
+                            video = false
+                            expanded = false
+                            muted = false
+                            label = "Disconnected"
                             withContext(NonCancellable + Dispatchers.IO) { viewer.close() }
+                            renderer.clearImage()
+                            self.clearImage()
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -234,7 +299,7 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
                         if (denied || !connected) {
                             connected = false
                             label = if (denied) "Access denied. Your Station is still saved."
-                                else "Live View could not start. Check the connection and Station permissions."
+                                else "Could not connect. Check the connection and Station permissions."
                             failed = true
                             retry.receive()
                         } else {
@@ -244,6 +309,7 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
                     }
                 }
             } finally {
+                self.release()
                 renderer.release()
                 egl.release()
             }
@@ -252,7 +318,54 @@ internal fun LiveView(api: PairApi, id: String, directory: java.io.File = java.i
 }
 
 @Composable
-private fun LiveControls(status: Status, safety: RecordingSafety?, quality: LiveQuality, sound: Boolean,
+internal fun CallVideo(station: SurfaceViewRenderer, self: SurfaceViewRenderer?, modifier: Modifier) {
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        // Let the fitted Station renderer size this box. A landscape feed may occupy
+        // only the middle of a portrait screen, well below the top of the viewport.
+        Box {
+            AndroidView(factory = { station })
+            if (self != null) BoxWithConstraints(Modifier.matchParentSize(), contentAlignment = Alignment.TopEnd) {
+                val width = minOf(maxWidth * 0.28f, maxHeight * 0.36f, 132.dp)
+                Box(Modifier.padding(12.dp).width(width).aspectRatio(3f / 4f)
+                    .background(Color.White).padding(2.dp)) {
+                    AndroidView(factory = { self }, modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallOptions(enabled: Boolean, change: (Adjustment) -> Unit, notice: (String) -> Unit) {
+    val context = LocalContext.current
+    var requested by remember { mutableStateOf<Boolean?>(null) }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val video = requested ?: return@rememberLauncherForActivityResult
+        requested = null
+        if (it[Manifest.permission.RECORD_AUDIO] == true && (!video || it[Manifest.permission.CAMERA] == true))
+            change(Adjustment.Call(video))
+        else notice("Allow microphone access for calls and camera access for video in Android settings.")
+    }
+    Text("The Station answers automatically. Recordings include both voices and only the Station’s video.")
+    for (video in listOf(true, false)) {
+        fun start() {
+            val needs = if (video) arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                else arrayOf(Manifest.permission.RECORD_AUDIO)
+            if (needs.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED })
+                change(Adjustment.Call(video))
+            else {
+                requested = video
+                permissions.launch(needs)
+            }
+        }
+        val ready = enabled && requested == null
+        if (video) Button(enabled = ready, onClick = ::start) { Text("Start video call") }
+        else OutlinedButton(enabled = ready, onClick = ::start) { Text("Start voice call") }
+    }
+}
+
+@Composable
+private fun LiveControls(status: Status, quality: LiveQuality, sound: Boolean,
                          enabled: Boolean, change: (Adjustment) -> Unit) {
     val front = status.lens == Lens.FRONT
     val target = if (front) Lens.REAR else Lens.FRONT
@@ -278,6 +391,4 @@ private fun LiveControls(status: Status, safety: RecordingSafety?, quality: Live
     }
     Text("Video adapts to the connection. Mute affects playback here only.",
         style = MaterialTheme.typography.bodySmall)
-    HorizontalDivider()
-    RecordingControls(status.recording, safety, enabled) { change(Adjustment.Remote(it)) }
 }

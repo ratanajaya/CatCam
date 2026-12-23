@@ -15,7 +15,7 @@ import java.text.DateFormat
 import java.util.Date
 
 internal enum class RecordingTimer(val label: String, private val minutes: Int? = null) {
-    MANUAL("Manual"), FIVE("5 min", 5), FIFTEEN("15 min", 15), THIRTY("30 min", 30),
+    MANUAL("Until stopped"), FIVE("5 min", 5), FIFTEEN("15 min", 15), THIRTY("30 min", 30),
     SIXTY("60 min", 60), CUSTOM("Custom");
 
     fun start(custom: String): Command.StartRecording? {
@@ -47,8 +47,10 @@ internal fun RecordingControls(recording: Recording?, safety: RecordingSafety?, 
     var timer by remember { mutableStateOf(RecordingTimer.MANUAL) }
     var custom by remember { mutableStateOf("") }
     val clip = recording?.current
-    Text(if (clip == null) "Local Recording" else "Recording • Clip ${recording.completed.size + 1} · ${clip.lens.label()}",
+    Text(if (clip == null) "Save video on the Station" else "Recording • Clip ${recording.completed.size + 1} · ${clip.lens.label()}",
         style = MaterialTheme.typography.titleMedium)
+    Text("Recording continues after you disconnect. Low storage or overheating can stop it.",
+        style = MaterialTheme.typography.bodySmall)
     Text(if (safety == null) "Waiting for Station storage status…"
         else "${safety.freeBytes / 1_048_576} MiB free • 256 MiB reserved")
     val reason = recording?.reason
@@ -63,7 +65,7 @@ internal fun RecordingControls(recording: Recording?, safety: RecordingSafety?, 
     }
     if (clip != null) {
         Text(deadlineLabel(recording.deadlineMs))
-        Text("Switching cameras starts a new clip. Ending Live View keeps recording.",
+        Text("Switching cameras starts a new clip.",
             style = MaterialTheme.typography.bodySmall)
         Button(enabled = enabled, onClick = { submit(Command.StopRecording(recording.recordingId)) }) {
             Text("Stop recording")
@@ -83,6 +85,6 @@ internal fun RecordingControls(recording: Recording?, safety: RecordingSafety?, 
                 supportingText = { Text("Enter a positive whole number of minutes.") })
         }
         Button(enabled = enabled && start != null && safety != null && safety.blocked == null,
-            onClick = { start?.let(submit) }) { Text("Start recording") }
+            onClick = { start?.let(submit) }) { Text("Start recording on Station") }
     }
 }

@@ -20,6 +20,7 @@ interface StationMedia : AutoCloseable {
     var speaker: Int
     fun adjust(next: CameraSettings)
     fun intercom(enabled: Boolean, incoming: VideoTrack?)
+    fun awaitPlayout(): Boolean
     val factory: PeerConnectionFactory
     fun status(nowMs: Long): Status
     fun live(observer: CapturerObserver?)
@@ -88,17 +89,21 @@ private fun configuration(settings: JSONObject): PeerConnection.RTCConfiguration
 
 internal class RtcPeer(
     settings: JSONObject,
+    private val context: android.content.Context,
     private val station: StationMedia? = null,
     private val egl: EglBase.Context? = null,
     sink: VideoSink? = null
 ) : AutoCloseable {
     private val config = configuration(settings)
     private val events = Events(sink)
+    private val callerAudio = if (station == null) CallerAudio(context) else null
     private val factory = station?.factory ?: PeerConnectionFactory.builder()
+        .setAudioDeviceModule(checkNotNull(callerAudio).device)
         .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl, false, true))
         .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl)).createPeerConnectionFactory()
     val pc = factory.createPeerConnection(config, events) ?: run {
         if (station == null) factory.dispose()
+        callerAudio?.device?.release()
         error("Peer unavailable")
     }
     private var video: VideoSource? = null
@@ -115,9 +120,10 @@ internal class RtcPeer(
     var management: Management? = null
         private set
 
-    fun startCaller(context: android.content.Context, video: Boolean): Boolean {
+    fun startCaller(video: Boolean, preview: VideoSink? = null): Boolean {
         check(caller == null)
-        val next = Caller(factory, pc, checkNotNull(egl), checkNotNull(outboundVideo), checkNotNull(outboundAudio))
+        val next = Caller(factory, pc, checkNotNull(egl), checkNotNull(outboundVideo), checkNotNull(outboundAudio),
+            checkNotNull(callerAudio), preview.takeIf { video })
         return try {
             next.start(context, video)
             caller = next
@@ -134,16 +140,25 @@ internal class RtcPeer(
         caller = null
     }
 
-    fun intercom(enabled: Boolean) {
+    fun intercom(enabled: Boolean): Boolean {
         val source = checkNotNull(station)
         if (enabled) {
-            checkNotNull(events.voice).setVolume(source.speaker / 100.0)
-            source.intercom(true, events.picture)
-            pc.setAudioPlayout(true)
+            try {
+                val voice = checkNotNull(events.voice)
+                if (!voice.enabled()) check(voice.setEnabled(true))
+                voice.setVolume(source.speaker / 100.0)
+                source.intercom(true, events.picture)
+                startCallAudio(pc::setAudioPlayout, source::awaitPlayout)
+            } catch (_: Exception) {
+                // A confirmed rollback can be reported in the normal Station snapshot.
+                intercom(false)
+                return false
+            }
         } else {
             pc.setAudioPlayout(false)
             source.intercom(false, null)
         }
+        return true
     }
 
     fun heartbeat(contact: Long, until: Long, log: Diagnostics): Boolean {
@@ -325,5 +340,6 @@ internal class RtcPeer(
         video?.dispose()
         audio?.dispose()
         if (station == null) factory.dispose()
+        callerAudio?.device?.release()
     }
 }

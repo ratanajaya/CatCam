@@ -113,8 +113,8 @@ internal class StationLink(private val api: PairApi, private val media: StationM
             when (command) {
                 Command.ReadStatus -> Unit
                 is Command.Intercom -> {
-                    checkNotNull(peer).intercom(command.enabled)
-                    log.add(if (command.enabled) Event.CALL else Event.HANGUP)
+                    val applied = checkNotNull(peer).intercom(command.enabled)
+                    log.add(if (!applied) Event.REJECTED else if (command.enabled) Event.CALL else Event.HANGUP)
                 }
                 is Command.DeleteClip -> {
                     check(streaming && media != null)
@@ -141,7 +141,7 @@ internal class StationLink(private val api: PairApi, private val media: StationM
                         check(peer == null && media != null && beat.has("offer"))
                         val settings = api.session("ice", current)
                         check(settings.getLong("nowMs") < request.expiresAtMs)
-                        val next = RtcPeer(settings, station = media)
+                        val next = RtcPeer(settings, media.context, station = media)
                         peer = next
                         try {
                             answer = next.answer(beat.getString("offer"))
@@ -183,7 +183,7 @@ internal class Viewer(
 
     private fun status() = api.call("status", JSONObject().put("stationId", stationId))
 
-    suspend fun start(egl: EglBase.Context, sound: Boolean = true, sink: VideoSink): Snapshot {
+    suspend fun start(context: android.content.Context, egl: EglBase.Context, sound: Boolean = true, sink: VideoSink): Snapshot {
         val presence = status()
         check(presence.getBoolean("online"))
         val current = api.call("open", JSONObject().put("stationId", stationId)
@@ -193,7 +193,7 @@ internal class Viewer(
         val settings = api.session("ice", current)
         if (settings.has("expiresAtMs")) renewAt = elapsed() +
             settings.getLong("expiresAtMs") - settings.getLong("nowMs") - 120_000
-        connection = RtcPeer(settings, egl = egl, sink = sink)
+        connection = RtcPeer(settings, context.applicationContext, egl = egl, sink = sink)
         peer.pc.setAudioPlayout(sound)
         val offer = peer.offer()
         val timeout = SystemClock.elapsedRealtime() + 25_000

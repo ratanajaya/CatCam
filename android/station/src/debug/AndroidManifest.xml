@@ -2,6 +2,6 @@
     <application>
         <activity android:name=".PreviewActivity" android:exported="false" />
     </application>
-    <instrumentation android:name=".MediaProbe" android:targetPackage="com.catcam.station" />
-    <instrumentation android:name=".StationPairProbe" android:targetPackage="com.catcam.station" />
+    <instrumentation android:name="com.catcam.station.MediaProbe" android:targetPackage="${applicationId}" />
+    <instrumentation android:name="com.catcam.station.StationPairProbe" android:targetPackage="${applicationId}" />
 </manifest>

@@ -28,15 +28,18 @@ class StationCapture(context: Context, val egl: EglBase.Context, initial: Lens =
     val frames = AtomicInteger()
     val blocks = AtomicInteger()
     @Volatile private var firstAudio = CountDownLatch(1)
+    @Volatile private var pendingPlayout: CountDownLatch? = null
     @Volatile private var boundary: AudioBoundary? = null
     private val device = JavaAudioDeviceModule.builder(app)
         .setSampleRate(48000)
         .setPlaybackSamplesReadyCallback { samples ->
+            // The SDK calls this after writing to Android. Silence is valid during a call.
+            pendingPlayout?.countDown()
             if (samples.sampleRate == 48000 && samples.channelCount == 1 &&
                 samples.audioFormat == AudioFormat.ENCODING_PCM_16BIT && samples.data.size == 960) {
                 synchronized(callbacks) {
-                    if (intercom && recording != null) {
-                        mixer.offer(samples.data)
+                    if (intercom) {
+                        if (recording != null) mixer.offer(samples.data)
                         if (samples.data.indices.step(2).any { kotlin.math.abs(samples.data[it+1].toInt()) > 1 }) {
                             audibleBlocks.incrementAndGet()
                         }
@@ -158,6 +161,18 @@ class StationCapture(context: Context, val egl: EglBase.Context, initial: Lens =
         intercom = enabled
         mixer.clear()
     }
+
+    internal fun awaitPlayout(): Boolean {
+        val block = CountDownLatch(1)
+        pendingPlayout = block
+        return try {
+            block.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } finally {
+            pendingPlayout = null
+        }
+    }
+
+    internal fun muteSpeaker(muted: Boolean) = device.setSpeakerMute(muted)
 
     @Synchronized override fun close() {
         try {

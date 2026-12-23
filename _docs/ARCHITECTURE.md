@@ -49,7 +49,7 @@ The Controller has no Device Owner component. Startup retries pairing inspection
 2. The Station checks the request, opens the selected camera and microphone, and sends encrypted audio and video over WebRTC. Each request has a unique ID and a short expiry time, so a delayed request cannot start a stale call after an outage.
 3. When the user taps Record, the Station starts a local file and acknowledges its recording ID and optional stop time. The Controller shows recording as active only after confirmation. If the connection drops, the Station retains the recording state and timer. On reconnection, the Controller fetches current state before issuing another command.
 4. The Station owns capture independently of the WebRTC session. One camera session feeds live video and a local hardware encoder. The microphone is mixed after echo processing with incoming call audio for the file only. Disconnecting the peer must leave the recording and its microphone running.
-5. Video Intercom adds the caller's video and speaker playback. On call end, remove those sources. Keep Live View if still requested. Keep any active Local Recording until its own stop condition.
+5. Video Call adds the caller's video and speaker playback. On call end, remove those sources. Keep CCTV open if still requested. Keep any active recording until its own stop condition.
 6. Close unused capture and network resources. Restore the Station's idle display and maintain lightweight presence. Show last contact separately from confirmed camera readiness.
 
 ### Command behavior
@@ -95,6 +95,8 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 ## Controller features
 
+**Mode selection.** CCTV, Record Video and Video Call open different controls for the same live session. CCTV is live only and has no cloud archive. Starting a recording or sending Controller media requires a separate action. The Controller reports active calls and recordings from the Station snapshot, independently of the selected panel. The protocol names remain `liveView` and `intercom`.
+
 **Recording controls.** Live View sends scoped `startRecording` and `stopRecording` commands through the service. The Controller serializes these with camera changes and waits for the resulting Station snapshot. Manual recording has no deadline. The 5, 15, 30 and 60 minute presets and positive whole-minute custom values use the Station timer. While a recording is active, the Station publishes a new state after an autonomous stop and the viewer checks for it on lease renewal. Ending the view closes the peer only. The Station app still needs to stay in the foreground.
 
 **Recording safety.** During Live View the Station reports free bytes and any storage or thermal block on negotiated WebRTC channel 2 (`catcam-safety-v1`). Reports are advisory and expire after ten seconds. A missing or blocked report disables start. Stop remains available. The recorder independently enforces limits when opening each clip and throughout capture.
@@ -103,7 +105,9 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 Preview uses seekable in-memory ranges with Android MediaDataSource. Manual foreground downloads keep a private partial file, reserve 32 MiB locally and verify length and SHA-256 before publishing the copy. Use Resume after leaving the screen, a connection loss or an app restart. Station deletion uses the v1 `deleteClip` command after confirmation, with both IDs and the current revision. Controller copies remain separate and playable offline.
 
-**Video Intercom.** The Controller requests permission on demand and attaches a microphone and optionally a front camera to its negotiated senders. The Station accepts the scoped `intercom` command without a local prompt, enables speaker playout and the recorder mixer and shows a full-screen video sink. The renderer shares the Station decoder’s EGL context so hardware-decoded texture IDs are visible. The dialog releases only its own renderer, leaving the media engine’s EGL root alive across calls. Hangup detaches the Controller devices and returns to Live View. Transport loss closes the call. Automatic Live View reconnection does not open the caller's microphone or camera again. Voice-only and manual microphone mute are supported. Hold-to-talk is deferred because a missed release could leave the microphone live.
+**Video Call.** The Controller requests permission on demand and attaches a microphone and optionally a front camera to its negotiated senders. The video track feeds a mirrored local preview over the Station picture. The Station accepts the scoped `intercom` command without a local prompt. Its renderer shares the decoder’s EGL context and leaves a separate strip for the kiosk exit gesture. Hangup detaches the Controller devices and returns to CCTV. Transport loss closes the call. Reconnection leaves the caller’s microphone and camera off.
+
+**Call audio.** The Controller checks the WebRTC microphone start callback. The Station requests transient audio focus, selects the built-in speaker and confirms a playback callback and the active communication route. Both ends retry audio startup once. If Station playout fails, the Station rolls back the call and reports the actual state. When the Station speaker is enabled and Android call volume is at minimum, the app temporarily raises it to midrange. Hangup restores the previous level unless someone changed it during the call. The in-app speaker slider controls WebRTC gain independently.
 
 **Remote Management.** Negotiated channel 4 (`catcam-management-v1`) carries health reports and one pending setting. Only a successful Station heartbeat processes changes. Camera changes check the supplied active lens and Camera2 ranges before updating the repeating request. The torch turns off on disconnect. Room uplink mute leaves recording audio intact. Intercom volume affects remote audio, and brightness is scoped to the Station window. Dim idle keeps the foreground display awake. Settings live for that Station activity's foreground lifetime. A connection restart retires the session while keeping the recorder alive. A stopped app cannot receive commands.
 
@@ -112,6 +116,10 @@ Health reports expire after ten seconds. They contain server last contact, batte
 ## Testing with one phone
 
 The [headless Windows peer](../tools/webrtc-peer/) can supply the other end of a session, so each app can be tested without the second phone. Keep it outside the APKs, scripted and free of user-facing controls. Reuse the session contracts. The PC needs no access to the owner's camera, microphone or desktop input.
+
+**Isolated call check.** Build both debug APKs with `-PdisplayProbe=true` and verify the `.displayprobe` package names before installing them. Only these temporary packages need camera and microphone grants for the test. From `backend/`, set `CATCAM_SCENARIO=call` for `npm run test:controls` with the local Firebase emulators. The call scenario targets only the isolated packages. The default fixture sends landscape video. Set `CATCAM_PORTRAIT=true` to check portrait video as well. Remove both temporary packages after testing. Leave the signed apps and their grants in place.
+
+The Station check compares the rendered video bounds with the exit control, inspects the selected speaker and counts audible playback blocks during playback, mute and unmute. Each phone microphone reading reports the 997 Hz test tone and nearby noise in dBFS. The return path to the PC may suppress that tone through echo cancellation. The Controller check verifies a smaller preview inside the Station picture, then checks its removal on hangup and during a voice call. Neither check saves a clip or activates kiosk policy.
 
 ## Repository layout
 

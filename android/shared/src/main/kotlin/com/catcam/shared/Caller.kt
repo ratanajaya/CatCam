@@ -4,8 +4,35 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import org.webrtc.*
+import org.webrtc.audio.JavaAudioDeviceModule
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
+/** The sender accepting a track does not mean Android started its microphone. */
+internal class CallerAudio(context: Context) : JavaAudioDeviceModule.AudioRecordStateCallback {
+    @Volatile private var started = CountDownLatch(1)
+    val device = JavaAudioDeviceModule.builder(context)
+        .setAudioRecordStateCallback(this).createAudioDeviceModule()
+
+    override fun onWebRtcAudioRecordStart() = started.countDown()
+    override fun onWebRtcAudioRecordStop() {}
+
+    fun start(pc: PeerConnection) {
+        started = CountDownLatch(1)
+        startCallAudio(pc::setAudioRecording) { started.await(1500, TimeUnit.MILLISECONDS) }
+    }
+}
+
+/** Both WebRTC start methods return void, even if the platform audio device failed to open. */
+internal fun startCallAudio(enable: (Boolean) -> Unit, ready: () -> Boolean) {
+    repeat(2) {
+        enable(true)
+        if (ready()) return
+        enable(false)
+    }
+    error("Call audio unavailable")
+}
 
 /** Live View negotiates return senders but opens neither Controller device until a call. */
 internal class Caller(
@@ -13,7 +40,9 @@ internal class Caller(
     private val pc: PeerConnection,
     private val egl: EglBase.Context,
     private val picture: RtpSender,
-    private val voice: RtpSender
+    private val voice: RtpSender,
+    private val input: CallerAudio,
+    private val preview: VideoSink?
 ) : AutoCloseable {
     private var camera: CameraVideoCapturer? = null
     private var helper: SurfaceTextureHelper? = null
@@ -45,13 +74,15 @@ internal class Caller(
             })
             capture.startCapture(640, 360, 20)
             check(first.get(5, TimeUnit.SECONDS))
-            image = factory.createVideoTrack("caller-video", source)
+            image = factory.createVideoTrack("caller-video", source).also { track ->
+                preview?.let { track.addSink(it) }
+            }
             check(picture.setTrack(image, false))
         }
         val audio = factory.createAudioSource(MediaConstraints()).also { microphone = it }
         sound = factory.createAudioTrack("caller-voice", audio)
         check(voice.setTrack(sound, false))
-        pc.setAudioRecording(true)
+        input.start(pc)
     }
 
     fun mute(muted: Boolean) {
@@ -64,6 +95,7 @@ internal class Caller(
         pc.setAudioRecording(false)
         voice.setTrack(null, false)
         picture.setTrack(null, false)
+        preview?.let { image?.removeSink(it) }
         camera?.stopCapture()
         camera?.dispose()
         helper?.dispose()

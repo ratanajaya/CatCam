@@ -16,7 +16,9 @@ const controls = process.argv.includes("--controls");
 const roleFilter = controls ? process.env.CATCAM_ROLE ?? "both" : "both";
 const scenario = controls ? process.env.CATCAM_SCENARIO ?? "all" : "monitor";
 assert(["both", "station", "controller"].includes(roleFilter));
-assert(["all", "monitor", "features"].includes(scenario));
+assert(["all", "monitor", "features", "call"].includes(scenario));
+// The focused call test can run alongside signed apps and never uses their grants.
+const callOnly = scenario === "call";
 const extended = controls && scenario !== "monitor";
 async function adb(...args: string[]) {
   try {
@@ -35,7 +37,8 @@ const hosted = hostedIndex >= 0;
 const relayTest = process.argv.includes("--relay");
 assert(!relayTest || (hosted && process.argv.includes("--media")), "Relay checks require hosted media");
 assert(!controls || (!hosted && process.argv.includes("--media")), "Controls use local media");
-const media = process.argv.includes("--media") ? await mediaPeer(!hosted, relayTest, controls) : undefined;
+const media = process.argv.includes("--media") ? await mediaPeer(!hosted, relayTest, controls,
+  callOnly && process.env.CATCAM_PORTRAIT === "true") : undefined;
 const remote = hosted ? await hostedFixture(process.argv[hostedIndex + 1]!) : undefined;
 const emulator = hosted ? undefined : await import("./emulators.ts");
 const { port, post, close, disconnect, reconnect } = remote ?? await emulator!.setup(Date.now, media?.relay);
@@ -58,6 +61,7 @@ const send = (message: object) => ({ action: "send", stationId: scope.stationId,
 
 let uiRecording: Status["recording"];
 let uiStarts = 0;
+let uiHangups = 0;
 async function respond(live = false, ui = false) {
   let session: StationSession | undefined;
   for (let attempt = 0; attempt < (ui ? 700 : 110); attempt++) {
@@ -82,6 +86,10 @@ async function respond(live = false, ui = false) {
           }));
           assert.equal(reply.type, "ack");
           await post(station.token, send(reply));
+          if (callOnly && cmd.type === "intercom" && !cmd.enabled && ++uiHangups === 2) {
+            keepAlive(() => post(station.token, beat));
+            return;
+          }
           continue;
         }
         if (cmd.type === "startRecording") {
@@ -175,10 +183,13 @@ async function handle(path: string, input: Record<string, string | boolean>) {
       assert(ack.type === "ack" && ack.snapshot.status.intercom === input.enabled);
       assert.deepEqual(ack.snapshot.status.recording, previousRecording);
       await media!.mute(!input.enabled);
+      if (callOnly && input.enabled) await media!.measureTone("playing");
       break;
     }
     case "/mute":
+      if (callOnly) await watch();
       await media!.mute(!!input.muted);
+      if (callOnly) await media!.measureTone(input.muted ? "muted" : "resumed");
       break;
     case "/health": {
       await watch();
@@ -274,7 +285,8 @@ async function handle(path: string, input: Record<string, string | boolean>) {
     }
     case "/revoke":
       await responder;
-      if (controls) assert(uiStarts === 1 && uiRecording?.reason === "MANUAL");
+      if (callOnly) assert(uiHangups === 2 && uiStarts === 0);
+      else if (controls) assert(uiStarts === 1 && uiRecording?.reason === "MANUAL");
       await stopPulse();
       await post(station.token, { action: "revoke", controllerId: scope.controllerId });
       break;
@@ -452,19 +464,21 @@ try {
   const args = await phoneProbeArgs({ hosted, relayTest, media: !!media,
     fixturePort: address.port, apiPort: port, mediaPort: media?.port }, reverse);
   if (controls) args.push("-e", "controls", "true", "-e", "scenario", scenario);
-  await phone("shell", "am", "force-stop", "com.catcam.station");
-  await phone("shell", "am", "force-stop", "com.catcam.controller");
+  const suffix = callOnly ? ".displayprobe" : "";
+  await phone("shell", "am", "force-stop", "com.catcam.station" + suffix);
+  await phone("shell", "am", "force-stop", "com.catcam.controller" + suffix);
   const failures: string[] = [];
   for (const role of controls ? ["station", "controller"] : ["controller", "station"]) {
     if (roleFilter !== "both" && roleFilter !== role) continue;
-    const pkg = "com.catcam." + role;
+    const pkg = "com.catcam." + role + suffix;
     try {
-      const runner = role === "station" ? ".StationPairProbe" : "com.catcam.shared.PairProbe";
+      const runner = role === "station" ? "com.catcam.station.StationPairProbe" : "com.catcam.shared.PairProbe";
       const result = await phone("shell", "am", "instrument", "-w", ...args, pkg + "/" + runner);
       if (!result.includes("PairProbe passed")) {
         throw new Error(result.match(/PairProbe failed[^\r\n]+/)?.[0] ?? "Instrumentation failed");
       }
-      console.log(role + (hosted ? " hosted pairing, status, disconnect and revocation passed" : " pairing, status, endpoint outage and revocation passed"));
+      console.log(role + (callOnly ? " isolated call passed" :
+        hosted ? " hosted pairing, status, disconnect and revocation passed" : " pairing, status, endpoint outage and revocation passed"));
       if (media) console.log(result.match(/PairProbe passed[^\r\n]*/)?.[0]);
     } catch (error) {
       if (!controls) throw error;

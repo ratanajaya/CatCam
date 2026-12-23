@@ -4,7 +4,7 @@ export function checkProgress(stats, previous) {
 }
 
 // Executed in a fresh, muted, headless Chrome tab. Never request local devices.
-export async function answer(offer, intercom, settings = { iceServers: [] }, controls = false, fixture = null) {
+export async function answer(offer, intercom, settings = { iceServers: [] }, controls = false, fixture = null, portrait = false) {
     const pc = new RTCPeerConnection({ ...settings, bundlePolicy: 'max-bundle' })
     const iceErrors = []
     pc.onicecandidateerror = event => iceErrors.push(event.errorCode)
@@ -127,15 +127,15 @@ export async function answer(offer, intercom, settings = { iceServers: [] }, con
     }
     if (intercom || (!offer && controls)) {
         const canvas = document.createElement('canvas')
-        canvas.width = 320
-        canvas.height = 180
+        canvas.width = portrait ? 180 : 320
+        canvas.height = portrait ? 320 : 180
         const context = canvas.getContext('2d')
         let x = 0
         timer = setInterval(() => {
             context.fillStyle = '#ff00ff'
-            context.fillRect(0, 0, 320, 180)
+            context.fillRect(0, 0, canvas.width, canvas.height)
             context.fillStyle = '#00ffff'
-            context.fillRect(x++ % 300, 0, 20, 180)
+            context.fillRect(x++ % (canvas.width - 20), 0, 20, canvas.height)
         }, 100)
         outbound = canvas.captureStream(10)
         audio = new AudioContext({ sampleRate: 48000 })
@@ -149,6 +149,27 @@ export async function answer(offer, intercom, settings = { iceServers: [] }, con
         tone.start()
         const voice = destination.stream.getAudioTracks()[0]
         window.muteCaller = muted => { voice.enabled = !muted }
+        // Compare the Station microphone's return at the test frequency with nearby
+        // frequencies. Only the two levels leave the browser, never samples.
+        window.returnTone = async () => {
+            const source = audio.createMediaStreamSource(remote)
+            const analyser = audio.createAnalyser()
+            analyser.fftSize = 4096
+            analyser.smoothingTimeConstant = 0
+            source.connect(analyser)
+            const spectrum = new Float32Array(analyser.frequencyBinCount)
+            const bin = Math.round(tone.frequency.value * analyser.fftSize / audio.sampleRate)
+            const readings = []
+            try {
+                for (let i = 0; i < 10; i++) {
+                    await new Promise(resolve => setTimeout(resolve, i === 0 ? 350 : 50))
+                    analyser.getFloatFrequencyData(spectrum)
+                    readings.push([spectrum[bin], (spectrum[bin - 8] + spectrum[bin + 8]) / 2])
+                }
+            } finally { source.disconnect() }
+            const median = index => Math.round(readings.map(row => row[index]).sort((a, b) => a - b)[5])
+            return { return997HzDb: median(0), adjacentDb: median(1) }
+        }
         if (!offer && controls) voice.enabled = false
         outbound.addTrack(voice)
         for (const track of outbound.getTracks()) pc.addTrack(track, outbound)
