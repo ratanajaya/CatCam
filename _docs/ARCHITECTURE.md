@@ -1,6 +1,6 @@
 # Cat Cam architecture
 
-This describes the current design and planned features for the [agreed behavior](REQUIREMENTS.md). The two independently installable Android apps use Kotlin and Jetpack Compose; linked reports distinguish verified behavior from plans.
+This describes the current design of Cat Cam. The two independently installable Android apps use Kotlin and Jetpack Compose.
 
 ## Connection and ownership
 
@@ -16,18 +16,18 @@ flowchart LR
         T[Compute Engine TURN relay]
     end
     C -->|Device identity| A
-    C <-->|Request sessions| B
-    S <-->|Device identity| B
-    B -->|Authorized grants| D
-    C <-->|Status and signaling| D
-    S <-->|Status and signaling| D
+    S -->|Device identity| A
+    C <-->|Requests, status and signaling| B
+    S <-->|Heartbeats and signaling| B
+    B -->|Verify tokens| A
+    B <-->|Grants and session feed| D
     C <-->|Encrypted WebRTC| S
     C <-.->|Fallback| T
     T <-.->|Fallback| S
     S -->|Local Recording| F
 ```
 
-**Connection path.** Try direct, encrypted WebRTC first. When networks block it, use an encrypted TURN relay on Google Compute Engine. Test both paths and measure latency, relay usage and reconnection during long sessions. Internet access is required for setup and reconnection even on home Wi-Fi. Control messages are small. Keep media and file bytes out of the database. See [bandwidth and alternatives](STREAMING.md).
+**Connection path.** The phones try direct, encrypted WebRTC first. When networks block it, a TURN relay on Google Compute Engine carries the encrypted media. Internet access is required for setup and reconnection even on home Wi-Fi. Control messages are small. Keep media and file bytes out of the database.
 
 ## Station Pairing and access
 
@@ -41,25 +41,24 @@ The Station inspects its existing grant on startup and waits for installation wi
 
 **Dedicated mode.** Only the Station declares an Android device administrator and a disabled Home alias. Activation requires Device Owner enrollment, backup confirmation and media permissions. Android applies lock task asynchronously. The Station waits for confirmation and reapplies lock task on resume. A long press and confirmation exits offline, including during Intercom. It leaves Device Owner enrollment and the Controller grant in place. Anyone with physical access can exit. The kiosk keeps the display awake even with dimming disabled.
 
-The Controller has no Device Owner component. Startup retries pairing inspection after network failures. The Station uses the foreground activity for media and defaults to 5% brightness in dim standby. Android launches the preferred Home app after reboot. There is no camera boot receiver or keyguard override. The Realme required an awake display for continuous reachability. See [M5 deployment](results/M5.md) for observed recovery behavior.
+The Controller has no Device Owner component. Startup retries pairing inspection after network failures. The Station uses the foreground activity for media and defaults to 5% brightness in dim standby. Android launches the preferred Home app after reboot. There is no camera boot receiver or keyguard override. The Realme required an awake display for continuous reachability.
 
 ## From idle to a recorded call
 
-1. The Controller uses Firebase Authentication. A small TypeScript service on Cloud Run checks Station Pairing and issues temporary relay credentials. Use Firebase Realtime Database for online status and session setup. Restrict each device to its paired Stations.
-2. The Station checks the request, opens the selected camera and microphone, and sends encrypted audio and video over WebRTC. Use a unique request ID and an expiry time so a [queued Firebase write](https://firebase.google.com/docs/database/android/offline-capabilities) cannot start a stale call after an outage.
+1. The Controller authenticates with Firebase. A small TypeScript service on Cloud Run checks its grant for the Station, opens a session and issues temporary relay credentials. The service keeps online status and session setup in Firebase Realtime Database. The apps never access the database directly.
+2. The Station checks the request, opens the selected camera and microphone, and sends encrypted audio and video over WebRTC. Each request has a unique ID and a short expiry time, so a delayed request cannot start a stale call after an outage.
 3. When the user taps Record, the Station starts a local file and acknowledges its recording ID and optional stop time. The Controller shows recording as active only after confirmation. If the connection drops, the Station retains the recording state and timer. On reconnection, the Controller fetches current state before issuing another command.
-4. The Station owns capture independently of the WebRTC session. Test one camera session feeding live video and a local hardware encoder. Mix the microphone after echo processing with incoming call audio for the file only. Disconnecting the peer must leave the recording and its microphone running.
-
+4. The Station owns capture independently of the WebRTC session. One camera session feeds live video and a local hardware encoder. The microphone is mixed after echo processing with incoming call audio for the file only. Disconnecting the peer must leave the recording and its microphone running.
 5. Video Intercom adds the caller's video and speaker playback. On call end, remove those sources. Keep Live View if still requested. Keep any active Local Recording until its own stop condition.
 6. Close unused capture and network resources. Restore the Station's idle display and maintain lightweight presence. Show last contact separately from confirmed camera readiness.
 
 ### Command behavior
 
-**Foreground transport.** While the paired Station is in the foreground it contacts the service every three seconds. A missed 15-second lease or a changed connection ID clears pending work. The Controller checks last contact, opens a scoped session, waits for Station state and sends `readStatus` or `liveView`. All writes go through the service. The Realtime Database feed is readable only by the Station and the current Controller. Transport errors rotate the Station connection ID. Neither phone has a LAN fallback. Revisit polling frequency and costs before long-running deployment.
+**Foreground transport.** While the paired Station is in the foreground it contacts the service every three seconds. A missed 15-second lease or a changed connection ID clears pending work. The Controller checks last contact, opens a scoped session, waits for Station state and sends `readStatus` or `liveView`. Later commands use the same session. All reads and writes go through the service. Database rules also limit reads of the feed to the Station and the current Controller. Transport errors rotate the Station connection ID. Neither phone has a LAN fallback.
 
 **Live View.** The Controller negotiates send/receive transceivers with scoped ICE settings. It has no outgoing sources and keeps audio recording disabled until the user starts Intercom. The Station checks the request, acquires capture and sends the answer alongside its acknowledgment. Both use complete descriptions. The Controller waits for decoded video before reporting Live View. Its watch requests renew a 15-second lease. Hangup, revocation, transport failure or lease expiry releases the peer at the next Station check. A previously connected viewer retries while foregrounded. A failed initial request requires another user action. Before TURN credentials expire, open a fresh authorized session and replace the peer. This can briefly interrupt Live View. Keep the recorder outside the peer lifetime.
 
-The [v1 session contract](../contracts/README.md) defines the wire format, time checks and ordering rules. Kotlin and TypeScript use the same [test cases](../contracts/fixtures/v1.json). A fresh session starts with a full Station snapshot. Commands name the revision they observed, so a delayed stop or lens change cannot silently act on a newer recording. The transport must supply verified scope, authorization and time. [M3.1](results/M3.md) verifies these rules locally.
+The [v1 session contract](../contracts/README.md) defines the wire format, time checks and ordering rules. Kotlin and TypeScript use the same [test cases](../contracts/fixtures/v1.json). A fresh session starts with a full Station snapshot. Commands name the revision they observed, so a delayed stop or lens change cannot silently act on a newer recording. The transport must supply verified scope, authorization and time. The Kotlin and TypeScript tests verify these rules locally.
 
 | Request or event | Station responsibility | Controller behavior |
 | --- | --- | --- |
@@ -82,13 +81,13 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 | Controller microphone | Station speaker | Mix one copy into the recorded room audio |
 | Controller camera | Full screen on Station | Excluded |
 
-**Video.** Both apps use Kotlin and Compose. The [M1 Realme tests](results/M1.md) support sharing one Camera2 texture between preview, a MediaCodec input surface via EGL and a scaled WebRTC source. Keep recording at sensor output resolution and apply rotation in MP4 metadata. Use [MediaMuxer](https://developer.android.com/reference/android/media/MediaMuxer) for H.264 and AAC. A codec count is only an [upper bound](https://developer.android.com/reference/android/media/MediaCodecInfo.CodecCapabilities). Two encoders plus incoming video decode still need testing together.
+**Video.** Both apps use Kotlin and Compose. Tests on the Realme support sharing one Camera2 texture between preview, a MediaCodec input surface via EGL and a scaled WebRTC source. Keep recording at sensor output resolution and apply rotation in MP4 metadata. Use [MediaMuxer](https://developer.android.com/reference/android/media/MediaMuxer) for H.264 and AAC. A codec count is only an [upper bound](https://developer.android.com/reference/android/media/MediaCodecInfo.CodecCapabilities). Recording during Video Intercom runs the live encoder, the recording encoder and the incoming video decoder together. This passed a short test on the Realme.
 
-**Audio.** [M2 device testing](results/M2.md) selected `io.github.webrtc-sdk:android:150.7871.10` for explicit microphone ownership. The Station holds the audio device and factory across peer lifetimes. Dispose a peer at a microphone block boundary. Use the platform echo-controlled mono microphone stream for uplink and mix each decoded playout block once into a separate recording buffer. Never send the mix back to the caller. Incoming video has only a display sink.
+**Audio.** Device testing selected `io.github.webrtc-sdk:android:150.7871.10` for explicit microphone ownership. The Station holds the audio device and factory across peer lifetimes. Dispose a peer at a microphone block boundary. Use the platform echo-controlled mono microphone stream for uplink and mix each decoded playout block once into a separate recording buffer. Never send the mix back to the caller. Incoming video has only a display sink.
 
-**Module boundary.** The Station now links `station-media` in both variants. Both apps link WebRTC. The ADB instrumentation, test signaling socket and PC fixtures stay outside release builds. Keep the capture and recorder instances alive independently of a call. Serialize recorder commands off the main thread and close consumers before closing capture.
+**Module boundary.** Only the Station links `station-media`. Both apps link WebRTC. The ADB instrumentation, test signaling socket and PC fixtures stay outside release builds. Keep the capture and recorder instances alive independently of a call. Serialize recorder commands off the main thread and close consumers before closing capture.
 
-**Recording state.** The Station owns the recording ID, monotonic deadline and clip list. The encoder writes a private partial file, then publishes the MP4 after muxer finalization. Finalize before switching and wait for both encoded tracks before acknowledging the new clip. If a switch fails, preserve completed clips and report the current state. The initial safety limits are 256 MiB free and Android severe thermal status. Never silently delete existing recordings.
+**Recording state.** The Station owns the recording ID, monotonic deadline and clip list. The encoder writes a private partial file, then publishes the MP4 after muxer finalization. Finalize before switching and wait for both encoded tracks before acknowledging the new clip. If a switch fails, preserve completed clips and report the current state. Recording stops at 256 MiB free and Android severe thermal status. Never silently delete existing recordings.
 
 **Live controls.** Three presets cap WebRTC output at 180p/10 fps/350 kbps, 360p/24 fps/1500 kbps (default) or 720p/30 fps/3000 kbps. WebRTC can deliver less. The viewer negotiates ordered data channel 0 (`catcam-quality-v1`) inside the authenticated peer. Only the peer's video limits use this channel. The Station checks the lease on heartbeat, applies the sender limits and adapts the live video source. It echoes `LOW`, `STANDARD` or `HIGH` on success, or replies `REJECTED`. One change can be outstanding. An uncertain reply retires the peer. Neither the camera format nor the MP4 encoder changes. Mute controls Controller playback only.
 
@@ -96,7 +95,7 @@ Use scoped IDs for the Station, Controller, session, request, recording and clip
 
 ## Controller features
 
-**Recording controls.** Live View sends scoped `startRecording` and `stopRecording` commands through the service. The Controller serializes these with camera changes and waits for the resulting Station snapshot. Manual recording has no deadline. Presets and positive whole-minute custom values use the Station timer. While a recording is active, the Station publishes a new state after an autonomous stop and the viewer checks for it on lease renewal. Ending the view closes the peer only. The Station app still needs to stay in the foreground.
+**Recording controls.** Live View sends scoped `startRecording` and `stopRecording` commands through the service. The Controller serializes these with camera changes and waits for the resulting Station snapshot. Manual recording has no deadline. The 5, 15, 30 and 60 minute presets and positive whole-minute custom values use the Station timer. While a recording is active, the Station publishes a new state after an autonomous stop and the viewer checks for it on lease renewal. Ending the view closes the peer only. The Station app still needs to stay in the foreground.
 
 **Recording safety.** During Live View the Station reports free bytes and any storage or thermal block on negotiated WebRTC channel 2 (`catcam-safety-v1`). Reports are advisory and expire after ten seconds. A missing or blocked report disables start. Stop remains available. The recorder independently enforces limits when opening each clip and throughout capture.
 
@@ -110,24 +109,26 @@ Preview uses seekable in-memory ranges with Android MediaDataSource. Manual fore
 
 Health reports expire after ten seconds. They contain server last contact, battery level, charging state, battery temperature, Android thermal status, network type and validation, free bytes, supported controls and up to twelve event codes with timestamps. Check Station separately for reachability without opening the camera. Failure to contact the service is distinct from the service reporting the Station offline.
 
-## Development with one phone
+## Testing with one phone
 
-The production design still has two Android apps. During development, [the Windows test peer](TESTING.md#testing-with-one-phone) supplies the other end of a session. Keep it outside the APKs. Use one small test tool with scripted actions and no user-facing controls. Reuse the session contracts. The PC needs no access to the owner's camera, microphone or desktop input.
+The [headless Windows peer](../tools/webrtc-peer/) can supply the other end of a session, so each app can be tested without the second phone. Keep it outside the APKs, scripted and free of user-facing controls. Reuse the session contracts. The PC needs no access to the owner's camera, microphone or desktop input.
 
 ## Repository layout
 
-Add modules only as the corresponding feature arrives. Keep the names Cat Cam Station and Cat Cam Controller in app labels, documentation and user-facing messages.
+Keep the names Cat Cam Station and Cat Cam Controller in app labels, documentation and user-facing messages.
 
 | Path | Responsibility |
 | --- | --- |
-| `android/station` | Cat Cam Station app, kiosk, capture and recovery |
+| `android/station` | Cat Cam Station app and dedicated (kiosk) mode |
 | `android/controller` | Cat Cam Controller app, viewing and remote controls |
-| `android/shared` | Shared Kotlin models, pairing, WebRTC and session state |
+| `android/shared` | Shared Kotlin UI, pairing, WebRTC and session state |
 | `android/station-media` | Camera, microphone, encoding and clip storage |
-| `backend` | Node.js and TypeScript service on Cloud Run |
-| `infra` | Firebase rules, Google Cloud configuration and relay deployment |
+| `backend` | Node.js and TypeScript service on Cloud Run, database rules and the owner PC installer |
+| `infra` | Terraform for Cloud Run, service identities and the TURN relay |
 | `contracts` | Versioned commands, responses and test examples |
-| `tools/webrtc-peer` | Development-only PC peer, introduced at M1.5 and excluded from both APKs |
-| `_docs` | Setup, test results, device profiles and recovery instructions |
+| `tools/webrtc-peer` | Development-only headless PC peer, excluded from both APKs |
+| `tools/turn-peer` | Local TURN relay for media tests |
+| `tools` | PowerShell checks, release signing and hosted test scripts |
+| `_docs` | Architecture and README images |
 
 Keep the Gradle Wrapper and build configuration with the Android project. Keep privileged configuration out of both APKs. Share data contracts and session behavior across the apps while retaining camera ownership in Cat Cam Station.

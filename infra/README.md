@@ -1,6 +1,6 @@
 # Cat Cam deployment guide
 
-The templates prepare a public HTTPS Cloud Run endpoint with Firebase authentication inside the app, plus a single IPv4 coturn VM. Hosted direct and forced-relay acceptance now pass in `jayainternal` for the Realme C53 / headless PC scope. See [deployed resources](../_docs/results/M3-hosted.md), [relay measurements](../_docs/results/M3-relay.md) and [M3 exit checks and limits](../_docs/results/M3-exit.md). Billable resources remain running.
+The templates prepare a public HTTPS Cloud Run endpoint with Firebase authentication inside the app, plus a single IPv4 coturn VM. Hosted direct and forced-relay acceptance passed in `jayainternal` for the Realme C53 / headless PC scope. Billable resources remain running.
 
 ## Local checks
 
@@ -15,9 +15,9 @@ terraform test
 
 The plan tests use a [mocked Google provider](https://developer.hashicorp.com/terraform/language/tests/mocking). They check deployment limits, firewall exposure, secret-version agreement, relay policy and invalid inputs without Google credentials or resource creation. They do not prove hosted IAM, routing or bootstrap behavior.
 
-From the repository root, run `./tools/check-deployment.ps1` for backend type checking, build, unit tests, Bash syntax, Terraform initialization (read-only lockfile), formatting, validation and mocked plans. Install backend dependencies first with `npm ci --ignore-scripts --no-fund --no-audit` in `backend/`. Add `-WithFirebase` in a fresh shell using Java 25 or newer to include the existing authorization emulator regression. This PC has Java 26 available by default; keep JDK 21 for Android builds. Optional `-TerraformPath` and `-BashPath` select installed tools. The script stops at the first failure and never runs a real cloud plan or apply. Initial provider installation may require internet access.
+From the repository root, run `./tools/check-deployment.ps1` for backend type checking, build, unit tests, Bash syntax, Terraform initialization (read-only lockfile), formatting, validation and mocked plans. Install backend dependencies first with `npm ci --ignore-scripts --no-fund --no-audit` in `backend/`. Add `-WithFirebase` in a fresh shell using Java 25 or newer to include the existing authorization emulator regression. Use JDK 21 for Android builds. Optional `-TerraformPath` and `-BashPath` select installed tools. The script stops at the first failure and never runs a real cloud plan or apply. Initial provider installation may require internet access.
 
-Use `bash -n turn.sh` for shell syntax. Never run the startup script on a development machine. The local media tests use [a separate loopback relay](../_docs/TESTING.md#local-webrtc-and-turn).
+Use `bash -n turn.sh` for shell syntax. Never run the startup script on a development machine. The local media tests use [a separate loopback relay](../tools/turn-peer/).
 
 ## Before a hosted test
 
@@ -40,15 +40,17 @@ For an Indonesia Station, Jakarta (`asia-southeast2`, initially zone `asia-south
 
 ## Hosted acceptance and costs
 
+The phone tests in this section need a Realme C53 running debug builds. They cannot run on the deployed Realme while the signed Station is installed, and removing that app would destroy its pairing and recordings.
+
 For the configured Realme/PC setup, `./tools/test-hosted-relay.ps1 -Run` from the root temporarily applies `force_relay=true` and `turn_ttl_seconds=150`, runs the isolated hosted relay fixture, then restores direct-first routing and one-hour credentials in a `finally` block. It accepts plans that update only the existing API revision; apply any reviewed VM changes separately first. It preserves app data, tracks exact test identities, restores Station permissions and records an ignored measurement window. `./tools/relay-traffic.ps1` reads Cloud Monitoring's VM sent/received byte counters for that window. Metrics may arrive late and include boundary/background traffic; zero points are not evidence of zero usage.
 
 Coturn's `bps-capacity` reserves `max-bps` for each allocation, rather than simply throttling aggregate traffic after allocation. The current 1,000,000 bytes/s per allocation and 16,000,000 bytes/s capacity cover the existing 16-allocation quota, including overlap during renewal and reconnects. The per-allocation ceiling is 8 Mbps per direction; total reservation capacity is 128 Mbps per direction. These are capacity limits, not cost estimates. Both clients bundle audio/video on one ICE transport. The local deployment check verifies that bandwidth reservations do not silently reduce the allocation quota. The port range and authentication remain independently bounded.
 
-Use independent test identities and the same HTTPS service for the PC and Realme. The harness selects the isolated hosted fixture with `--hosted ../build/hosted-client.json`; the default local fixture requires emulators. Hosted direct media uses `node test/phone.ts --media --hosted ../build/hosted-client.json` from `backend/` with the [documented temporary permissions](../_docs/TESTING.md). Keep local scope and hosted evidence separate.
+Use independent test identities and the same HTTPS service for the PC and Realme. The harness selects the isolated hosted fixture with `--hosted ../build/hosted-client.json`; the default local fixture requires emulators. Hosted direct media uses `node test/phone.ts --media --hosted ../build/hosted-client.json` from `backend/` with camera and microphone access granted temporarily. Keep local scope and hosted evidence separate.
 
 - Start with normal ICE. Confirm a selected pair with no relay candidate. Measure time to first decoded media, RTT, video and audio bytes, drops and reconnect time. Keep a short Station recording running across a connection interruption and compare ID, clip and deadline.
 - In the isolated test project set `force_relay = true`, review a fresh plan and deploy. Start a new session and verify a relay pair on both endpoints. Test UDP and TCP reachability, disconnection, revocation and credential renewal. Record actual VM transfer from Cloud Monitoring alongside media stats. Restore `force_relay = false` after the test.
-- Monitor Compute Engine sent bytes, public IPv4 hours, disk, Cloud Run request counts and CPU, Realtime Database traffic, logs and image storage. Compare with the [cost model](../_docs/STREAMING.md). Stop if traffic continues after teardown. For secret rotation change the pinned version in a reviewed update. A VM replacement can interrupt calls. Existing TURN credentials may remain usable until expiry.
+- Monitor Compute Engine sent bytes, public IPv4 hours, disk, Cloud Run request counts and CPU, Realtime Database traffic, logs and image storage. Stop if traffic continues after teardown. For secret rotation change the pinned version in a reviewed update. A VM replacement can interrupt calls. Existing TURN credentials may remain usable until expiry.
 
 ## Teardown
 
