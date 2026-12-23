@@ -1,6 +1,6 @@
 # Cat Cam session contract v1
 
-[Shared wire examples and delivery sequences](fixtures/v1.json) drive the [Kotlin](../android/shared/src/main/kotlin/com/catcam/shared/session) and [TypeScript](../backend/src) implementations. These are local models. The transport must check device identity, current grant and direction separately, bind each message to its authenticated scope and reject messages from retired sessions.
+[Shared wire examples and delivery sequences](fixtures/v1.json) drive the [Kotlin](../android/shared/src/main/kotlin/com/catcam/shared/session) and [TypeScript](../backend/src) implementations. Both apps use the Kotlin models. The [authorization service](../backend/src/service.ts) uses the TypeScript message types, and the TypeScript session model is a reference for tests. The transport must check device identity, current grant and direction separately, bind each message to its authenticated scope and reject messages from retired sessions.
 
 ## JSON messages
 
@@ -43,4 +43,4 @@ Revisions start at zero per session. Reconnecting can reset the revision while p
 
 `messages` contains named wire objects. `invalid` must fail decoding. `clocks` checks the elapsed-time calculation. `deliveries` starts with `initial` and supplies Station receipt times, grant changes, expected replies or codes and whether the simulated media operation may run. `controller` and `reconnect` name outbound requests and inbound messages in delivery order with expected acceptance, readiness and last snapshot. The fixture IDs and times are synthetic.
 
-Run [both test suites](../_docs/TESTING.md#session-contract-checks) when changing the contract.
+When changing the contract, run both test suites: `npm test` in `backend/`, and `./gradlew.bat :shared:testDebugUnitTest` in `android/`.
